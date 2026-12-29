@@ -27,11 +27,65 @@ static NSString *ZENNormalizeServerURL(NSString *url) {
     NSString *base = kServerBase;
     NSArray<NSString *> *placeholders = @[@"http://YOUR_SERVER_IP:YOUR_PORT", @"https://YOUR_SERVER_IP:YOUR_PORT", @"http://YOUR_SERVER_IP", @"https://YOUR_SERVER_IP"];
     for (NSString *placeholder in placeholders) {
-        if ([url hasPrefix:placeholder]) return [base stringByAppendingString:[url substringFromIndex:placeholder.length]];
+        if ([url hasPrefix:[placeholder stringByAppendingString:@"/"]]) {
+            url = [base stringByAppendingString:[url substringFromIndex:placeholder.length]];
+            break;
+        }
     }
-    return url;
+    if ([url hasPrefix:@"/"] && ![url hasPrefix:@"//"]) url = [base stringByAppendingString:url];
+    NSURLComponents *parts = [NSURLComponents componentsWithString:url];
+    NSURLComponents *origin = [NSURLComponents componentsWithString:base];
+    if (![parts.scheme.lowercaseString isEqualToString:origin.scheme.lowercaseString] ||
+        ![parts.host.lowercaseString isEqualToString:origin.host.lowercaseString] ||
+        parts.user || parts.password || parts.fragment ||
+        (parts.port && ![parts.port isEqual:origin.port] && parts.port.integerValue != 443)) return @"";
+    return parts.URL.absoluteString ?: @"";
 }
 
+// Public read-only settings from the AIM CORE PRO bot. No admin credentials in the app.
+static NSString *AIMString(id value) {
+    return [value isKindOfClass:NSString.class] ? value : @"";
+}
+static BOOL AIMEnabled(id value) {
+    return [value isKindOfClass:NSNumber.class] && [value boolValue];
+}
+static NSInteger AIMAttemptLimit(id value) {
+    return [value isKindOfClass:NSNumber.class] ? [value integerValue] : 0;
+}
+static NSURL *AIMTelegramURL(NSString *raw, NSString *message) {
+    NSURLComponents *parts = [NSURLComponents componentsWithString:AIMString(raw)];
+    if (![parts.scheme.lowercaseString isEqualToString:@"https"] ||
+        ![parts.host.lowercaseString isEqualToString:@"t.me"] ||
+        parts.user || parts.password || parts.port || parts.query || parts.fragment) return nil;
+    NSRegularExpression *pattern = [NSRegularExpression regularExpressionWithPattern:@"^/[A-Za-z0-9_]{1,32}/?$" options:0 error:nil];
+    NSString *path = parts.path ?: @"";
+    if (![pattern numberOfMatchesInString:path options:0 range:NSMakeRange(0, path.length)]) return nil;
+    if (message.length) parts.queryItems = @[[NSURLQueryItem queryItemWithName:@"text" value:message]];
+    return parts.URL;
+}
+static void AIMFetchSetting(NSString *path, void (^completion)(NSDictionary *)) {
+    NSURL *url = [NSURL URLWithString:[kServerBase stringByAppendingString:path]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:8.0];
+    [req setValue:@"no-cache" forHTTPHeaderField:@"Cache-Control"];
+    [[ZENSecureSession() dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        NSDictionary *result = nil;
+        if (!error && data && [response isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)response).statusCode == 200) {
+            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            if ([json isKindOfClass:NSDictionary.class]) result = json;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{ completion(result); });
+    }] resume];
+}
+static NSMutableURLRequest *AIMLicenseRequest(NSString *key, NSString *hwid, NSString *model, NSString *ios) {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:[kServerBase stringByAppendingString:@"/verify"]] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:15.0];
+    req.HTTPMethod = @"POST";
+    [req setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
+    [req setValue:ZENBinaryIntegrityHash() forHTTPHeaderField:@"X-Bin-Hash"];
+    [req setValue:@"ZENInjectorApp/3.0" forHTTPHeaderField:@"User-Agent"];
+    NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: @"";
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"key": key ?: @"", @"device": hwid ?: @"", @"model": model ?: @"", @"ios": ios ?: @"", @"bundle_id": bundleID} options:0 error:nil];
+    return req;
+}
 static NSString *const kSavedKey      = @"zen_auth_key_v1";
 static NSString *const kSaveKeyToggle = @"zen_save_key_toggle";
 static NSString *const kKeyCreatedAt  = @"zen_key_created_at";
@@ -705,6 +759,8 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
 @property NSString *version,*appName;
 @property NSString *opt1Name,*opt2Name,*opt3Name,*opt4Name,*opt5Name;
 @property NSString *opt1Note,*opt2Note;
+@property NSString *startupNotice;
+@property NSArray *onlineNotifications;
 @property NSDictionary<NSString*,NSString*> *soundUrls;
 @property NSString *rm1Name,*rm2Name,*rm1ffth,*rm1ffmax,*rm2ffth,*rm2ffmax;
 @property NSArray<ZENSlot*>*opt1,*opt2,*opt3,*opt4,*opt5;
@@ -719,22 +775,10 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
     s.slotId=[d[@"id"]integerValue];
     s.name=d[@"name"]?:@"Slot";s.desc=d[@"description"]?:@"";
     
-    NSString *rawFileUrl = d[@"fileUrl"]?:@"";
-    if (rawFileUrl.length > 0) {
-        rawFileUrl = [rawFileUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-        rawFileUrl = [rawFileUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-        rawFileUrl = [rawFileUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP" withString:kServerBase];
-    }
-    s.fileUrl = rawFileUrl;
+    s.fileUrl = ZENNormalizeServerURL(d[@"fileUrl"]);
     s.fileName=d[@"fileName"]?:@"file";
     
-    NSString *rawImgUrl = d[@"imageUrl"]?:@"";
-    if (rawImgUrl.length > 0) {
-        rawImgUrl = [rawImgUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-        rawImgUrl = [rawImgUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-        rawImgUrl = [rawImgUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP" withString:kServerBase];
-    }
-    s.imageUrl = rawImgUrl;
+    s.imageUrl = ZENNormalizeServerURL(d[@"imageUrl"]);
     s.soundUrl = ZENNormalizeServerURL([d[@"soundUrl"] isKindOfClass:NSString.class] ? (NSString *)d[@"soundUrl"] : @"");
     
     s.ffthPath=d[@"ffthPath"]?:@"";s.ffmaxPath=d[@"ffmaxPath"]?:@"";
@@ -775,6 +819,8 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
         c.opt5Locked=[j[@"option5Locked"]boolValue];
         c.opt1Note=[j[@"option1Note"] isKindOfClass:NSString.class] ? j[@"option1Note"] : @"";
         c.opt2Note=[j[@"option2Note"] isKindOfClass:NSString.class] ? j[@"option2Note"] : @"";
+        c.startupNotice = AIMString(j[@"notice"]);
+        c.onlineNotifications = [j[@"notifications"] isKindOfClass:NSArray.class] ? j[@"notifications"] : @[];
         c.soundUrls=[j[@"sounds"] isKindOfClass:NSDictionary.class] ? j[@"sounds"] : @{};
         NSMutableDictionary *normalizedSounds=[NSMutableDictionary dictionary];
         [c.soundUrls enumerateKeysAndObjectsUsingBlock:^(id k,id v,BOOL *stop){ if([v isKindOfClass:NSString.class]) normalizedSounds[k]=ZENNormalizeServerURL((NSString *)v); }];
@@ -1347,6 +1393,12 @@ static void ZENApplyModernButton(UIButton *btn) {
     UIButton*_btn;
     UIActivityIndicatorView*_sp;
     UIView*_card;
+    UIButton *_activationContact;
+    NSLayoutConstraint *_activationContactHeight;
+    NSURL *_activationContactURL;
+    BOOL _contactRequestPending;
+    NSInteger _invalidAttempts;
+    NSDictionary *_lastRedirectSettings;
 }
 -(UIStatusBarStyle)preferredStatusBarStyle{return UIStatusBarStyleDarkContent;}
 -(void)viewDidLoad{
@@ -1514,7 +1566,23 @@ static void ZENApplyModernButton(UIButton *btn) {
     footBadge.layer.borderWidth=0.8;
     [footBadge addSubview:foot];
     [self.view addSubview:footBadge];
-    
+    _activationContact = [UIButton buttonWithType:UIButtonTypeSystem];
+    _activationContact.translatesAutoresizingMaskIntoConstraints = NO;
+    _activationContact.titleLabel.numberOfLines = 3;
+    _activationContact.titleLabel.textAlignment = NSTextAlignmentCenter;
+    _activationContact.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    [_activationContact setTitleColor:ZENRed forState:UIControlStateNormal];
+    _activationContact.hidden = YES;
+    [_activationContact addTarget:self action:@selector(openActivationContact) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:_activationContact];
+    _activationContactHeight = [_activationContact.heightAnchor constraintEqualToConstant:0];
+    [NSLayoutConstraint activateConstraints:@[
+        _activationContactHeight,
+        [_activationContact.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor],
+        [_activationContact.trailingAnchor constraintEqualToAnchor:_card.trailingAnchor],
+        [_activationContact.topAnchor constraintEqualToAnchor:_msg.bottomAnchor constant:6]
+    ]];
+
     [NSLayoutConstraint activateConstraints:@[
         [_card.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:22],
         [_card.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-22],
@@ -1561,15 +1629,67 @@ static void ZENApplyModernButton(UIButton *btn) {
         [_sp.centerYAnchor constraintEqualToAnchor:_btn.centerYAnchor],
         
         [footBadge.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [footBadge.topAnchor constraintEqualToAnchor:_msg.bottomAnchor constant:12],
+        [footBadge.topAnchor constraintEqualToAnchor:_activationContact.bottomAnchor constant:6],
         
         [foot.topAnchor constraintEqualToAnchor:footBadge.topAnchor constant:7],
         [foot.bottomAnchor constraintEqualToAnchor:footBadge.bottomAnchor constant:-7],
         [foot.leadingAnchor constraintEqualToAnchor:footBadge.leadingAnchor constant:16],
         [foot.trailingAnchor constraintEqualToAnchor:footBadge.trailingAnchor constant:-16],
-    ]];    NSString *autoKey=[[NSUserDefaults standardUserDefaults]stringForKey:kSavedKey];
-    if(autoKey.length){_f.text=autoKey;_btn.enabled=NO;_msg.text=@"> Restoring saved key...";_msg.textColor=ZENRed;dispatch_after(dispatch_time(DISPATCH_TIME_NOW,350*NSEC_PER_MSEC),dispatch_get_main_queue(),^{[self activate];});}
-
+    ]];
+    [self refreshActivationContact];
+    __weak typeof(self) weakAuth = self;
+    [NSTimer scheduledTimerWithTimeInterval:15 repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakAuth) self = weakAuth;
+        if (!self) { [timer invalidate]; return; }
+        if (self.view.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) [self refreshActivationContact];
+    }];
+    // The loading screen already verifies stored keys; never redirect on background retries.
+}
+-(void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshActivationContact];
+}
+-(void)refreshActivationContact {
+    if (_contactRequestPending) return;
+    _contactRequestPending = YES;
+    __weak typeof(self) weakSelf = self;
+    AIMFetchSetting(@"/api/v1/activation-contact", ^(NSDictionary *cfg) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self->_contactRequestPending = NO;
+        NSString *text = AIMString(cfg[@"text"]), *name = AIMString(cfg[@"displayName"]);
+        NSURL *url = AIMTelegramURL(AIMString(cfg[@"url"]), nil);
+        BOOL show = AIMEnabled(cfg[@"enabled"]) && text.length && name.length && url;
+        self->_activationContactURL = show ? url : nil;
+        [self->_activationContact setTitle:show ? [NSString stringWithFormat:@"%@\n%@", text, name] : @"" forState:UIControlStateNormal];
+        self->_activationContact.hidden = !show;
+        self->_activationContactHeight.constant = show ? 58 : 0;
+    });
+}
+-(void)openActivationContact {
+    if (_activationContactURL) [[UIApplication sharedApplication] openURL:_activationContactURL options:@{} completionHandler:nil];
+}
+-(void)handleInvalidKeyRedirect {
+    _btn.enabled = NO;
+    __weak typeof(self) weakSelf = self;
+    AIMFetchSetting(@"/api/v1/invalid-key-redirect", ^(NSDictionary *cfg) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self->_btn.enabled = YES;
+        NSInteger limit = AIMAttemptLimit(cfg[@"attemptLimit"]);
+        NSURL *target = AIMTelegramURL(AIMString(cfg[@"url"]), AIMString(cfg[@"message"]));
+        if (!AIMEnabled(cfg[@"enabled"]) || limit < 1 || limit > 20 || !target) {
+            self->_invalidAttempts = 0;
+            self->_lastRedirectSettings = nil;
+            return;
+        }
+        if (![self->_lastRedirectSettings isEqualToDictionary:cfg]) self->_invalidAttempts = 0;
+        self->_lastRedirectSettings = [cfg copy];
+        if (++self->_invalidAttempts >= limit && self.view.window) {
+            self->_invalidAttempts = 0;
+            [[UIApplication sharedApplication] openURL:target options:@{} completionHandler:nil];
+        }
+    });
 }
 -(void)btnTouchDown{
     [UIView animateWithDuration:0.15 animations:^{
@@ -1611,14 +1731,8 @@ static void ZENApplyModernButton(UIButton *btn) {
     
     NSString*hwid = ZENGetHWID();
     [_sp startAnimating];_btn.enabled=NO;_msg.text=@"> Verifying license on auth node...";_msg.textColor=ZENGray;
-    NSString *mdlEnc = [ZENDeviceModelName() stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"iPhone";
-    NSString *iosEnc = [[UIDevice currentDevice].systemVersion stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
-    NSString*url=[NSString stringWithFormat:@"%@/verify?key=%@&device=%@&model=%@&ios=%@",kServerBase,
-        [key stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet], hwid, mdlEnc, iosEnc];
-    NSMutableURLRequest *vReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
-    [vReq setCachePolicy:NSURLRequestReloadIgnoringLocalCacheData];
-    [vReq setValue:ZENBinaryIntegrityHash() forHTTPHeaderField:@"X-Bin-Hash"];
-    [vReq setValue:@"ZENInjectorApp/3.0" forHTTPHeaderField:@"User-Agent"];
+    [self refreshActivationContact];
+    NSMutableURLRequest *vReq = AIMLicenseRequest(key, hwid, ZENDeviceModelName(), [UIDevice currentDevice].systemVersion);
     [[ZENSecureSession()dataTaskWithRequest:vReq completionHandler:^(NSData*d,NSURLResponse*r,NSError*e){
         dispatch_async(dispatch_get_main_queue(),^{
             [self->_sp stopAnimating];self->_btn.enabled=YES;
@@ -1626,8 +1740,16 @@ static void ZENApplyModernButton(UIButton *btn) {
                 [self shakeCard];
                 self->_msg.text=@"> Server connection failed";self->_msg.textColor=UIColor.systemRedColor;return;
             }
-            NSDictionary*j=[NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+            id json = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+            if (![r isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)r).statusCode != 200 ||
+                ![json isKindOfClass:NSDictionary.class] || ![json[@"valid"] isKindOfClass:NSNumber.class]) {
+                self->_msg.text = @"> Server response unavailable"; self->_msg.textColor = UIColor.systemRedColor;
+                return;
+            }
+            NSDictionary *j = json;
             if([j[@"valid"]boolValue]){
+                self->_invalidAttempts = 0;
+                self->_lastRedirectSettings = nil;
                 NSString *sTok = [j[@"session_token"] isKindOfClass:NSString.class] ? j[@"session_token"] : @"";
                 NSString *eKey = [j[@"enc_key"] isKindOfClass:NSString.class] ? j[@"enc_key"] : @"";
                 ZENSetSessionCreds(key, sTok, eKey);
@@ -1654,8 +1776,14 @@ static void ZENApplyModernButton(UIButton *btn) {
                     self->_msg.textColor = UIColor.systemRedColor;
                     return;
                 }
-                NSString *reason = j[@"reason"] ?: @"Invalid or expired key";
-                self->_msg.text=[NSString stringWithFormat:@"> Access Denied: %@", reason];self->_msg.textColor=UIColor.systemRedColor;
+                NSString *reason = AIMString(j[@"reason"]);
+                self->_msg.text=[NSString stringWithFormat:@"> Access Denied: %@", reason.length ? reason : @"Invalid or expired key"];self->_msg.textColor=UIColor.systemRedColor;
+                if ([reason isEqualToString:@"Invalid Key or Key Deleted"] || [reason isEqualToString:@"Invalid Key"]) {
+                    [self handleInvalidKeyRedirect];
+                } else {
+                    self->_invalidAttempts = 0;
+                    self->_lastRedirectSettings = nil;
+                }
             }
         });
     }]resume];
@@ -1677,6 +1805,14 @@ static void ZENApplyModernButton(UIButton *btn) {
     UIView *_accountContainer;
     UILabel *_modeBadgeLbl;
     UIView *_systemView, *_tabBar, *_tabIndicator;
+    UIView *_onlineDeveloperRow;
+    UILabel *_onlineDeveloperName;
+    NSLayoutConstraint *_onlineDeveloperHeight, *_onlineDeveloperTop;
+    NSURL *_onlineDeveloperURL;
+    BOOL _developerRequestPending;
+    NSTimeInterval _developerLastFetch;
+    NSString *_lastStartupNotice;
+    NSMutableSet<NSString *> *_shownOnlineNotifyIDs;
     UIButton *_cleanCacheBtn, *_methodBtn;
     NSLayoutConstraint *_tvTopPlain;
     UILabel *_cacheStatusLbl, *_timerLbl, *_timerStatusLbl;
@@ -2414,6 +2550,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
                     s->_cfg = c;
                     ZENSyncRemoteMedia(c);
                     [s checkDeviceBan:c];
+                    [s showOnlineNotices:c];
                 }
             }];
         }
@@ -3060,6 +3197,28 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     bg.repeats=YES;
     [self.view insertSubview:bg atIndex:0];
 }
+-(void)showOnlineNotices:(ZENConfig *)cfg {
+    if (cfg.deviceBanned || cfg.maintenance || !self.view.window || self.presentedViewController ||
+        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (!_shownOnlineNotifyIDs) _shownOnlineNotifyIDs = [NSMutableSet set];
+    NSString *notice = cfg.startupNotice ?: @"";
+    NSMutableArray<NSString *> *messages = [NSMutableArray array];
+    if (notice.length && ![notice isEqualToString:_lastStartupNotice]) [messages addObject:notice];
+    _lastStartupNotice = [notice copy];
+    for (id item in cfg.onlineNotifications) {
+        if (![item isKindOfClass:NSDictionary.class]) continue;
+        NSString *identifier = AIMString(item[@"id"]);
+        NSString *title = AIMString(item[@"title"]), *body = AIMString(item[@"body"]);
+        if (!identifier.length || [_shownOnlineNotifyIDs containsObject:identifier] || !body.length) continue;
+        [_shownOnlineNotifyIDs addObject:identifier];
+        [messages addObject:title.length ? [NSString stringWithFormat:@"%@\n%@", title, body] : body];
+        if (messages.count >= 3) break;
+    }
+    if (!messages.count) return;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"AIM CORE PRO" message:[messages componentsJoinedByString:@"\n\n"] preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 -(void)loadConfig{
     _connLbl.text=@"Connecting...";_connLbl.textColor=ZENGray;
     [ZENConfig fetch:^(ZENConfig*c,NSError*e){
@@ -3070,6 +3229,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         ZENSyncRemoteMedia(c);
         [self refreshAimNote];
         [self checkDeviceBan:c];
+        [self showOnlineNotices:c];
         [self->_tv reloadData];
     }];
 }
@@ -3206,11 +3366,6 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         NSHTTPURLResponse*hr=(NSHTTPURLResponse*)resp;
         if((!tmp || err || (hr && hr.statusCode != 200)) && slot.fileUrl.length > 0){
             NSString *fallbackUrl = slot.fileUrl;
-            if ([fallbackUrl containsString:@"YOUR_SERVER_IP"]) {
-                fallbackUrl = [fallbackUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-                fallbackUrl = [fallbackUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-                fallbackUrl = [fallbackUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP" withString:kServerBase];
-            }
             NSMutableURLRequest*req2=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:fallbackUrl]];
             [req2 setCachePolicy:NSURLRequestReloadIgnoringLocalCacheData];
             req2.timeoutInterval = 20.0;
@@ -3305,11 +3460,6 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         NSHTTPURLResponse*hr=(NSHTTPURLResponse*)resp;
         if((!tmp || err || (hr && hr.statusCode != 200)) && slot.fileUrl.length > 0){
             NSString *fallbackUrl = slot.fileUrl;
-            if ([fallbackUrl containsString:@"YOUR_SERVER_IP"]) {
-                fallbackUrl = [fallbackUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-                fallbackUrl = [fallbackUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-                fallbackUrl = [fallbackUrl stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP" withString:kServerBase];
-            }
             NSMutableURLRequest*req2=[NSMutableURLRequest requestWithURL:[NSURL URLWithString:fallbackUrl]];
             [req2 setCachePolicy:NSURLRequestReloadIgnoringLocalCacheData];
             req2.timeoutInterval = 20.0;
@@ -3685,6 +3835,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     BOOL isAim = (idx == 0);
     _tv.hidden = isSys;
     _systemView.hidden = !isSys;
+    if (isSys) [self refreshOnlineDeveloper];
     _methodBtn.hidden = !isAim;
     _tvTopPlain.active = YES;
     if (!isSys) [_tv reloadData];
@@ -4152,9 +4303,16 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     clearMaxBtn.titleLabel.font=[UIFont systemFontOfSize:12.5 weight:UIFontWeightBlack]; clearMaxBtn.tag=101;
     [clearMaxBtn addTarget:self action:@selector(cleanGameCacheTap:) forControlEvents:UIControlEventTouchUpInside]; [cacheCard addSubview:clearMaxBtn];
 
-    UIView *developerRow = [self createAccountRowWithIcon:@"person.crop.circle" title:@"Developer" rightValue:@"@sifu_ios"];
+    UIView *developerRow = [self createAccountRowWithIcon:@"person.crop.circle" title:@"Developer" rightValue:@""];
+    _onlineDeveloperRow = developerRow;
+    _onlineDeveloperName = (UILabel *)developerRow.subviews.lastObject;
+    developerRow.hidden = YES;
     developerRow.userInteractionEnabled = NO;
+    developerRow.clipsToBounds = YES;
+    [developerRow addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openOnlineDeveloper)]];
     [cacheCard addSubview:developerRow];
+    _onlineDeveloperHeight = [developerRow.heightAnchor constraintEqualToConstant:0];
+    _onlineDeveloperTop = [developerRow.topAnchor constraintEqualToAnchor:clearMaxBtn.bottomAnchor constant:0];
 
     // 3. Device, Key & Version Info Card
     UIView *infoCard = [UIView new]; infoCard.translatesAutoresizingMaskIntoConstraints = NO;
@@ -4259,10 +4417,10 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         [clearMaxBtn.leadingAnchor constraintEqualToAnchor:cacheCard.leadingAnchor constant:14],
         [clearMaxBtn.trailingAnchor constraintEqualToAnchor:cacheCard.trailingAnchor constant:-14],
         [clearMaxBtn.heightAnchor constraintEqualToConstant:44],
-        [developerRow.topAnchor constraintEqualToAnchor:clearMaxBtn.bottomAnchor constant:10],
+        _onlineDeveloperTop,
         [developerRow.leadingAnchor constraintEqualToAnchor:cacheCard.leadingAnchor constant:14],
         [developerRow.trailingAnchor constraintEqualToAnchor:cacheCard.trailingAnchor constant:-14],
-        [developerRow.heightAnchor constraintEqualToConstant:44],
+        _onlineDeveloperHeight,
         [developerRow.bottomAnchor constraintEqualToAnchor:cacheCard.bottomAnchor constant:-16],
 
         [infoCard.topAnchor constraintEqualToAnchor:cacheCard.bottomAnchor constant:12],
@@ -4297,8 +4455,32 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     return sv;
 }
 
+-(void)openOnlineDeveloper {
+    if (_onlineDeveloperURL) [[UIApplication sharedApplication] openURL:_onlineDeveloperURL options:@{} completionHandler:nil];
+}
+-(void)refreshOnlineDeveloper {
+    if (!_onlineDeveloperRow || _developerRequestPending) return;
+    _developerRequestPending = YES;
+    _developerLastFetch = [NSDate date].timeIntervalSince1970;
+    __weak typeof(self) weakSelf = self;
+    AIMFetchSetting(@"/api/v1/developer-notice", ^(NSDictionary *cfg) {
+        __strong typeof(weakSelf) self = weakSelf;
+        if (!self) return;
+        self->_developerRequestPending = NO;
+        NSString *name = AIMString(cfg[@"displayName"]);
+        NSURL *url = AIMTelegramURL(AIMString(cfg[@"url"]), nil);
+        BOOL show = AIMEnabled(cfg[@"enabled"]) && name.length && url;
+        self->_onlineDeveloperURL = show ? url : nil;
+        self->_onlineDeveloperName.text = show ? name : @"";
+        self->_onlineDeveloperRow.hidden = !show;
+        self->_onlineDeveloperRow.userInteractionEnabled = show;
+        self->_onlineDeveloperHeight.constant = show ? 44 : 0;
+        self->_onlineDeveloperTop.constant = show ? 10 : 0;
+    });
+}
 -(void)updateLiveClock {
     NSDate *now = [NSDate date];
+    if (_tab == 4 && self.view.window && now.timeIntervalSince1970 - _developerLastFetch >= 15.0) [self refreshOnlineDeveloper];
     NSCalendar *cal = [NSCalendar currentCalendar];
     NSDateComponents *dc = [cal components:(NSCalendarUnitHour|NSCalendarUnitMinute|NSCalendarUnitSecond) fromDate:now];
     CGFloat secA = (dc.second / 60.0) * 2.0 * M_PI;
@@ -5343,23 +5525,17 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
 }
 
 -(void)verifySavedKeyDuringLoading:(void (^)(BOOL valid))completion {
-    NSString *key = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedKey];
+    NSString *key = [[[NSUserDefaults standardUserDefaults] stringForKey:kSavedKey] uppercaseString];
     if (!key.length) { if (completion) completion(NO); return; }
 
     NSString *hwid = ZENGetHWID();
-    NSString *mdlEnc = [ZENDeviceModelName() stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"iPhone";
-    NSString *iosEnc = [[UIDevice currentDevice].systemVersion stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: @"";
-    NSString *url = [NSString stringWithFormat:@"%@/verify?key=%@&device=%@&model=%@&ios=%@", kServerBase,
-        [key stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet], hwid, mdlEnc, iosEnc];
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
-    req.cachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
-    [req setValue:ZENBinaryIntegrityHash() forHTTPHeaderField:@"X-Bin-Hash"];
-    [req setValue:@"ZENInjectorApp/3.0" forHTTPHeaderField:@"User-Agent"];
+    NSMutableURLRequest *req = AIMLicenseRequest(key, hwid, ZENDeviceModelName(), [UIDevice currentDevice].systemVersion);
 
     [[ZENSecureSession() dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            NSDictionary *j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
-            if (!e && [j[@"valid"] boolValue]) {
+            id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+            NSDictionary *j = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
+            if (!e && [r isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)r).statusCode == 200 && [j[@"valid"] boolValue]) {
                 NSString *sTok = [j[@"session_token"] isKindOfClass:NSString.class] ? j[@"session_token"] : @"";
                 NSString *eKey = [j[@"enc_key"] isKindOfClass:NSString.class] ? j[@"enc_key"] : @"";
                 ZENSetSessionCreds(key, sTok, eKey);

@@ -5,7 +5,7 @@
 #import <CommonCrypto/CommonHMAC.h>
 #import <CommonCrypto/CommonDigest.h>
 
-#define YOUR_SERVER_URL @"http://160.236.59.84:5000"
+#define YOUR_SERVER_URL @"https://aimcore.160-236-59-174.sslip.io"
 
 static inline NSString *ZENServerBaseURL(void) {
     return YOUR_SERVER_URL;

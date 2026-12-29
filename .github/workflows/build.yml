@@ -49,6 +49,32 @@ jobs:
           curl -sL https://github.com/ProcursusTeam/ldid/releases/latest/download/ldid_linux_x86_64 -o /opt/theos/bin/ldid
           chmod +x /opt/theos/bin/ldid
 
+      - name: Detect Bundle ID from source
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, re
+          with open('Info.plist', 'rb') as f:
+              info = plistlib.load(f)
+          bundle = info.get('CFBundleIdentifier')
+          if not isinstance(bundle, str) or not re.fullmatch(r'[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+', bundle):
+              raise SystemExit('Missing or invalid CFBundleIdentifier')
+          with open(os.environ['GITHUB_ENV'], 'a') as f:
+              f.write('AIM_BUNDLE_ID=' + bundle + '\n')
+          with open('entitlements.plist', 'rb') as f:
+              entitlements = plistlib.load(f)
+          app_id = entitlements.get('application-identifier', '')
+          if not isinstance(app_id, str) or '.' not in app_id:
+              raise SystemExit('Missing source application identifier prefix')
+          prefix = app_id.split('.', 1)[0]
+          if not re.fullmatch(r'[A-Za-z0-9]+', prefix):
+              raise SystemExit('Invalid source application identifier prefix')
+          entitlements['application-identifier'] = prefix + '.' + bundle
+          with open('AIMBuildEntitlements.plist', 'wb') as f:
+              plistlib.dump(entitlements, f)
+          print('Detected Bundle ID:', bundle)
+          print('Build entitlement derived from Bundle ID (final signing must assign its valid team and matching App ID).')
+          PY
+
       - name: Build IPA
         run: |
           export PATH=/opt/theos/bin:$PATH
@@ -74,9 +100,25 @@ jobs:
           cp ZENInjector Payload/ZENInjector.app/
           cp Info.plist Payload/ZENInjector.app/
           [ -d Resources ] && cp -R Resources/. Payload/ZENInjector.app/ 2>/dev/null || true
-          ldid -Sentitlements.plist Payload/ZENInjector.app/ZENInjector || true
+          ldid -SAIMBuildEntitlements.plist Payload/ZENInjector.app/ZENInjector
           zip -qry AIM_CORE_PRO_UNSIGNED.ipa Payload
           ls -lh AIM_CORE_PRO_UNSIGNED.ipa
+
+      - name: Verify packaged Bundle ID
+        run: |
+          python3 - <<'PY'
+          import os, plistlib, re, zipfile
+          with zipfile.ZipFile('AIM_CORE_PRO_UNSIGNED.ipa') as z:
+              files = [n for n in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Info\.plist', n)]
+              if len(files) != 1:
+                  raise SystemExit('Expected one main app Info.plist')
+              bundle = plistlib.loads(z.read(files[0])).get('CFBundleIdentifier')
+          if bundle != os.environ['AIM_BUNDLE_ID']:
+              raise SystemExit('Bundle ID mismatch in packaged IPA')
+          print('Verified IPA Bundle ID:', bundle)
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as f:
+              f.write('Bundle ID: `' + bundle + '`\n')
+          PY
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
