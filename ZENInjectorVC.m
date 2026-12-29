@@ -1340,54 +1340,37 @@ static void ZENApplyModernButton(UIButton *btn) {
         ZENAddFallingParticles(self.view);
     });
 
-    // AIM CORE PRO Unified Dark-Red Header Emblem
-    UIView *heroRing = [UIView new]; heroRing.translatesAutoresizingMaskIntoConstraints = NO;
-    heroRing.backgroundColor = UIColor.whiteColor;
-    heroRing.layer.cornerRadius = 36;
-    heroRing.layer.borderWidth = 1.6;
-    heroRing.layer.borderColor = [ZENRed colorWithAlphaComponent:0.85].CGColor;
-    heroRing.layer.shadowColor = ZENRed.CGColor;
-    heroRing.layer.shadowRadius = 10;
-    heroRing.layer.shadowOpacity = 0.18;
-    heroRing.layer.shadowOffset = CGSizeZero;
-    [self.view addSubview:heroRing];
-
+    // Approved AIM CORE PRO chocolate-glass artwork, without a ring or banner.
     UIImageView *heroImg = [UIImageView new]; heroImg.translatesAutoresizingMaskIntoConstraints = NO;
     heroImg.contentMode = UIViewContentModeScaleAspectFit;
-    heroImg.layer.cornerRadius = 10; heroImg.layer.masksToBounds = YES;
-    heroImg.image = ZENLogoImage();
-    heroImg.tintColor = ZENRed;
-    [heroRing addSubview:heroImg];
+    heroImg.backgroundColor = UIColor.clearColor;
+    heroImg.userInteractionEnabled = NO;
+    heroImg.isAccessibilityElement = YES;
+    heroImg.accessibilityLabel = @"AIM CORE PRO";
+    UIImage *stillBrand = [UIImage imageNamed:@"AIMActivationBrand.png"];
+    UIImage *animatedBrand = UIAccessibilityIsReduceMotionEnabled() ? nil : ZENLoadAnimatedGIF(@"AIMActivationBrand.gif");
+    heroImg.image = animatedBrand ?: stillBrand;
+    [self.view addSubview:heroImg];
 
-    // Full Crimson Glass Banner for AIM CORE PRO
-    UIView*badge=ZENGlassView(18);badge.translatesAutoresizingMaskIntoConstraints=NO;
-    badge.backgroundColor=ZENRed;
-    badge.layer.cornerRadius=18;badge.layer.borderColor=[ZENRed colorWithAlphaComponent:0.28].CGColor;
-    badge.layer.borderWidth=1.2;
-    badge.layer.shadowColor = ZENRed.CGColor; badge.layer.shadowRadius = 14; badge.layer.shadowOpacity = 0.40; badge.layer.shadowOffset = CGSizeZero;
-    [self.view addSubview:badge];
-    
-    UILabel*badgeLbl=[UILabel new];badgeLbl.translatesAutoresizingMaskIntoConstraints=NO;
-    NSMutableAttributedString*badgeAtt=[[NSMutableAttributedString alloc]initWithString:@"AIM CORE PRO"];
-    [badgeAtt addAttribute:NSForegroundColorAttributeName value:UIColor.whiteColor range:NSMakeRange(0, badgeAtt.length)];
-    [badgeAtt addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:18 weight:UIFontWeightBlack] range:NSMakeRange(0, badgeAtt.length)];
-    [badgeAtt addAttribute:NSKernAttributeName value:@2.8 range:NSMakeRange(0, badgeAtt.length)];
-    badgeLbl.attributedText=badgeAtt;
-    badgeLbl.textAlignment=NSTextAlignmentCenter;
-    badgeLbl.adjustsFontSizeToFitWidth=YES; badgeLbl.minimumScaleFactor=0.75;
-    badgeLbl.layer.shadowColor = ZENRed.CGColor;
-    badgeLbl.layer.shadowRadius = 8;
-    badgeLbl.layer.shadowOpacity = 0.85;
-    badgeLbl.layer.shadowOffset = CGSizeZero;
-    [badge addSubview:badgeLbl];
-    
-    UILabel*devInfo=[UILabel new];devInfo.translatesAutoresizingMaskIntoConstraints=NO;
-    devInfo.text=@"CRIMSON ACCESS GATE  •  HWID PROTECTED";
-    devInfo.font=[UIFont monospacedSystemFontOfSize:9.5 weight:UIFontWeightBold];
-    devInfo.textColor=ZENRed;
-    devInfo.textAlignment=NSTextAlignmentCenter;
+    // Keep the existing metadata internally, but never display or announce it.
+    UILabel *devInfo = [UILabel new]; devInfo.translatesAutoresizingMaskIntoConstraints = NO;
+    devInfo.text = @"CRIMSON ACCESS GATE  •  HWID PROTECTED";
+    devInfo.hidden = YES;
+    devInfo.isAccessibilityElement = NO;
+    devInfo.accessibilityElementsHidden = YES;
     [self.view addSubview:devInfo];
-    
+
+    NSLayoutConstraint *brandPreferredWidth = [heroImg.widthAnchor constraintEqualToConstant:248];
+    brandPreferredWidth.priority = UILayoutPriorityDefaultHigh;
+    NSLayoutConstraint *brandSafeTop = [heroImg.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8];
+    brandSafeTop.priority = UILayoutPriorityDefaultHigh + 1;
+    [NSLayoutConstraint activateConstraints:@[
+        brandPreferredWidth, brandSafeTop,
+        [heroImg.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [heroImg.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-44],
+        [heroImg.heightAnchor constraintEqualToAnchor:heroImg.widthAnchor multiplier:376.0/512.0]
+    ]];
+
     // Dark Red Glass Login Card
     _card = [UIView new];_card.translatesAutoresizingMaskIntoConstraints=NO;
     _card.backgroundColor = [UIColor colorWithRed:1.0 green:0.975 blue:0.98 alpha:1.0];
@@ -1406,14 +1389,6 @@ static void ZENApplyModernButton(UIButton *btn) {
     [_card addSubview:cardTopLine];
 
     [NSLayoutConstraint activateConstraints:@[
-        [heroRing.bottomAnchor constraintEqualToAnchor:badge.topAnchor constant:-12],
-        [heroRing.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [heroRing.widthAnchor constraintEqualToConstant:72],
-        [heroRing.heightAnchor constraintEqualToConstant:72],
-        [heroImg.centerXAnchor constraintEqualToAnchor:heroRing.centerXAnchor],
-        [heroImg.centerYAnchor constraintEqualToAnchor:heroRing.centerYAnchor],
-        [heroImg.widthAnchor constraintEqualToConstant:56],
-        [heroImg.heightAnchor constraintEqualToConstant:56],
         [cardTopLine.topAnchor constraintEqualToAnchor:_card.topAnchor constant:1],
         [cardTopLine.centerXAnchor constraintEqualToAnchor:_card.centerXAnchor],
         [cardTopLine.widthAnchor constraintEqualToConstant:90],
@@ -1428,7 +1403,11 @@ static void ZENApplyModernButton(UIButton *btn) {
     UILabel*hwidLbl=[UILabel new];hwidLbl.translatesAutoresizingMaskIntoConstraints=NO;
     hwidLbl.text=[NSString stringWithFormat:@"HWID: %@...", [hwid substringToIndex:MIN(10, hwid.length)].uppercaseString];
     hwidLbl.font=[UIFont monospacedSystemFontOfSize:9 weight:UIFontWeightBold];
-    hwidLbl.textColor=[UIColor colorWithWhite:0.38 alpha:1.0];[_card addSubview:hwidLbl];
+    hwidLbl.textColor=[UIColor colorWithWhite:0.38 alpha:1.0];
+    hwidLbl.hidden = YES;
+    hwidLbl.isAccessibilityElement = NO;
+    hwidLbl.accessibilityElementsHidden = YES;
+    [_card addSubview:hwidLbl];
     
     UIView*inBox=[UIView new];inBox.translatesAutoresizingMaskIntoConstraints=NO;
     inBox.backgroundColor=[UIColor colorWithRed:1.0 green:0.995 blue:0.995 alpha:1.0];
@@ -1512,17 +1491,9 @@ static void ZENApplyModernButton(UIButton *btn) {
         [_card.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-22],
         [_card.centerYAnchor constraintEqualToAnchor:visibleGuide.centerYAnchor],
         
+        [heroImg.bottomAnchor constraintEqualToAnchor:_card.topAnchor constant:-28],
         [devInfo.bottomAnchor constraintEqualToAnchor:_card.topAnchor constant:-14],
         [devInfo.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        
-        [badge.bottomAnchor constraintEqualToAnchor:devInfo.topAnchor constant:-10],
-        [badge.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [badge.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-32],
-        
-        [badgeLbl.topAnchor constraintEqualToAnchor:badge.topAnchor constant:7],
-        [badgeLbl.bottomAnchor constraintEqualToAnchor:badge.bottomAnchor constant:-7],
-        [badgeLbl.leadingAnchor constraintEqualToAnchor:badge.leadingAnchor constant:22],
-        [badgeLbl.trailingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:-22],
         
         [lbl.leadingAnchor constraintEqualToAnchor:_card.leadingAnchor constant:16],
         [lbl.topAnchor constraintEqualToAnchor:_card.topAnchor constant:15],
