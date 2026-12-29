@@ -6,7 +6,6 @@
 #import <UIKit/UIKit.h>
 #import <Security/Security.h>
 #import <CFNetwork/CFNetwork.h>
-#import <UserNotifications/UserNotifications.h>
 #import <ifaddrs.h>
 #import <net/if.h>
 #import <AVFoundation/AVFoundation.h>
@@ -703,17 +702,14 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
 @implementation ZENSlot @end
 
 @interface ZENConfig : NSObject
-@property NSString *version,*telegram,*appName;
+@property NSString *version,*appName;
 @property NSString *opt1Name,*opt2Name,*opt3Name,*opt4Name,*opt5Name;
 @property NSString *opt1Note,*opt2Note;
 @property NSDictionary<NSString*,NSString*> *soundUrls;
 @property NSString *rm1Name,*rm2Name,*rm1ffth,*rm1ffmax,*rm2ffth,*rm2ffmax;
 @property NSArray<ZENSlot*>*opt1,*opt2,*opt3,*opt4,*opt5;
-@property BOOL maintenance, deviceBanned, channelGateEnabled;
-@property NSString *notice;
-@property NSArray<NSDictionary*> *notifications;
+@property BOOL maintenance, deviceBanned;
 @property NSString *maintMsg;
-@property NSString *officialChannel;
 @property BOOL opt1Locked, opt2Locked, opt3Locked, opt4Locked, opt5Locked;
 +(void)fetch:(void(^)(ZENConfig*,NSError*))cb;
 @end
@@ -759,7 +755,7 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
         NSDictionary*j=[NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
         if(!j){dispatch_async(dispatch_get_main_queue(),^{cb(nil,nil);});return;}
         ZENConfig*c=[ZENConfig new];
-        c.version=j[@"version"]?:@"1.0";c.telegram=j[@"telegram"]?:@"";
+        c.version=j[@"version"]?:@"1.0";
         NSString *rawApp = [j[@"appName"] isKindOfClass:NSString.class] ? j[@"appName"] : @"";
         NSString *legacyAppName = [rawApp stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].uppercaseString;
         BOOL isLegacyBrand = [legacyAppName isEqualToString:@"ZEN"] || [legacyAppName isEqualToString:@"ZEN PROXY"] || [legacyAppName containsString:@"ZEN EXTERNAL"];
@@ -771,11 +767,7 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
         c.opt5Name=j[@"option5Name"]?:@"EXTRA";
                 c.maintenance=[j[@"maintenance"]boolValue];
         c.deviceBanned=[j[@"deviceBanned"]boolValue];
-        c.notice=[j[@"notice"] isKindOfClass:NSString.class] ? j[@"notice"] : @"";
-        c.notifications=[j[@"notifications"] isKindOfClass:NSArray.class] ? j[@"notifications"] : @[];
         c.maintMsg=j[@"maintenanceMessage"]?:j[@"message"]?:@"ipa is on maintenance wait for fix";
-        c.officialChannel = @"https://YOUR_CHANNEL_LINK";
-        c.channelGateEnabled = [j[@"channelGateEnabled"] boolValue];
         c.opt1Locked=[j[@"option1Locked"]boolValue];
         c.opt2Locked=[j[@"option2Locked"]boolValue];
         c.opt3Locked=[j[@"option3Locked"]boolValue];
@@ -2494,7 +2486,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
                 if (c) {
                     s->_cfg = c;
                     ZENSyncRemoteMedia(c);
-                    [s processNotificationsAndNotice:c];
+                    [s checkDeviceBan:c];
                 }
             }];
         }
@@ -2513,7 +2505,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
             [ZENConfig fetch:^(ZENConfig *c, NSError *e) {
                 if (c) {
                     dispatch_async(dispatch_get_main_queue(), ^{
-                        [s processNotificationsAndNotice:c];
+                        [s checkDeviceBan:c];
                         if (bgTask != UIBackgroundTaskInvalid) {
                             [[UIApplication sharedApplication] endBackgroundTask:bgTask];
                             bgTask = UIBackgroundTaskInvalid;
@@ -3116,10 +3108,6 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     }
 }
 
--(void)openOfficialChannel {
-    NSURL *url = [NSURL URLWithString:@"https://t.me/zenpanels"];
-    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-}
 -(void)selectGameModeTap:(UIButton*)btn{
     if (btn.tag == 100) {
         self.selectedGameMode = @"FFTH";
@@ -3154,7 +3142,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         [self applyOptionLocks];
         ZENSyncRemoteMedia(c);
         [self refreshAimNote];
-        [self processNotificationsAndNotice:c];
+        [self checkDeviceBan:c];
         [self->_tv reloadData];
     }];
 }
@@ -3915,15 +3903,11 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     }
 }
 -(void)tabTap:(UIButton*)b{[self switchTab:b.tag];}
--(void)openTG{
-    NSURL *url = [NSURL URLWithString:@"https://t.me/zenpanels"];
-    if (url) [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-}
 -(void)showSettingsInfo{
     [self showGameModeSelectionWithInitialTab:1];
 }
 -(void)buildUI{
-    // Top Header Bar: Only AIM CORE PRO + CHANNEL button
+    // Top Header Bar: AIM CORE PRO
     UIView *brand = [UIView new]; brand.translatesAutoresizingMaskIntoConstraints = NO;
     brand.backgroundColor=UIColor.whiteColor;
     brand.layer.cornerRadius = 18;
@@ -4229,23 +4213,9 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     clearMaxBtn.titleLabel.font=[UIFont systemFontOfSize:12.5 weight:UIFontWeightBlack]; clearMaxBtn.tag=101;
     [clearMaxBtn addTarget:self action:@selector(cleanGameCacheTap:) forControlEvents:UIControlEventTouchUpInside]; [cacheCard addSubview:clearMaxBtn];
 
-    UIButton *notifBtn = [UIButton buttonWithType:UIButtonTypeSystem]; notifBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    notifBtn.backgroundColor=UIColor.whiteColor;
-    notifBtn.layer.cornerRadius = 14; notifBtn.layer.borderWidth = 1.0; notifBtn.layer.borderColor = [ZENRed colorWithAlphaComponent:0.65].CGColor;
-    [notifBtn setTitle:@"NOTIFICATIONS & NOTICE" forState:0];
-    [notifBtn setTitleColor:[UIColor colorWithWhite:.04 alpha:1] forState:0];
-    notifBtn.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightBlack];
-    [notifBtn addTarget:self action:@selector(openNotificationsModal) forControlEvents:UIControlEventTouchUpInside];
-    [cacheCard addSubview:notifBtn];
-
-    UIButton *sysChannelBtn = [UIButton buttonWithType:UIButtonTypeSystem]; sysChannelBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    sysChannelBtn.backgroundColor=UIColor.whiteColor;
-    sysChannelBtn.layer.cornerRadius = 14; sysChannelBtn.layer.borderWidth = 1.0; sysChannelBtn.layer.borderColor = [ZENRed colorWithAlphaComponent:0.65].CGColor;
-    [sysChannelBtn setTitle:@"OFFICIAL CHANNEL" forState:0];
-    [sysChannelBtn setTitleColor:[UIColor colorWithWhite:.04 alpha:1] forState:0];
-    sysChannelBtn.titleLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightBlack];
-    [sysChannelBtn addTarget:self action:@selector(openTG) forControlEvents:UIControlEventTouchUpInside];
-    [cacheCard addSubview:sysChannelBtn];
+    UIView *developerRow = [self createAccountRowWithIcon:@"person.crop.circle" title:@"Developer" rightValue:@"@sifu_ios"];
+    developerRow.userInteractionEnabled = NO;
+    [cacheCard addSubview:developerRow];
 
     // 3. Device, Key & Version Info Card
     UIView *infoCard = [UIView new]; infoCard.translatesAutoresizingMaskIntoConstraints = NO;
@@ -4350,17 +4320,11 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         [clearMaxBtn.leadingAnchor constraintEqualToAnchor:cacheCard.leadingAnchor constant:14],
         [clearMaxBtn.trailingAnchor constraintEqualToAnchor:cacheCard.trailingAnchor constant:-14],
         [clearMaxBtn.heightAnchor constraintEqualToConstant:44],
-        [notifBtn.topAnchor constraintEqualToAnchor:clearMaxBtn.bottomAnchor constant:10],
-        [notifBtn.leadingAnchor constraintEqualToAnchor:cacheCard.leadingAnchor constant:14],
-        [notifBtn.trailingAnchor constraintEqualToAnchor:cacheCard.trailingAnchor constant:-14],
-        [notifBtn.heightAnchor constraintEqualToConstant:44],
-
-        [sysChannelBtn.topAnchor constraintEqualToAnchor:notifBtn.bottomAnchor constant:10],
-        [sysChannelBtn.leadingAnchor constraintEqualToAnchor:cacheCard.leadingAnchor constant:14],
-        [sysChannelBtn.trailingAnchor constraintEqualToAnchor:cacheCard.trailingAnchor constant:-14],
-        [sysChannelBtn.heightAnchor constraintEqualToConstant:44],
-
-        [sysChannelBtn.bottomAnchor constraintEqualToAnchor:cacheCard.bottomAnchor constant:-16],
+        [developerRow.topAnchor constraintEqualToAnchor:clearMaxBtn.bottomAnchor constant:10],
+        [developerRow.leadingAnchor constraintEqualToAnchor:cacheCard.leadingAnchor constant:14],
+        [developerRow.trailingAnchor constraintEqualToAnchor:cacheCard.trailingAnchor constant:-14],
+        [developerRow.heightAnchor constraintEqualToConstant:44],
+        [developerRow.bottomAnchor constraintEqualToAnchor:cacheCard.bottomAnchor constant:-16],
 
         [infoCard.topAnchor constraintEqualToAnchor:cacheCard.bottomAnchor constant:12],
         [infoCard.leadingAnchor constraintEqualToAnchor:content.leadingAnchor],
@@ -4451,279 +4415,15 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     }
 }
 
-static void ZENShowTopBannerNotification(NSString *title, NSString *body) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIWindow *win = nil;
-        for (UIWindowScene *sc in [UIApplication sharedApplication].connectedScenes) {
-            if (sc.activationState == UISceneActivationStateForegroundActive && [sc isKindOfClass:UIWindowScene.class]) {
-                for (UIWindow *w in sc.windows) { if (w.isKeyWindow) { win = w; break; } }
-                if (!win) win = sc.windows.firstObject;
-            }
-        }
-        if (!win) win = [UIApplication sharedApplication].keyWindow;
-        if (!win) return;
-        CGFloat topInset = win.safeAreaInsets.top > 10 ? win.safeAreaInsets.top + 4 : 18;
-        CGFloat w = win.bounds.size.width - 24;
-        UIView *banner = [[UIView alloc] initWithFrame:CGRectMake(12, -110, w, 74)];
-        banner.backgroundColor = UIColor.whiteColor;
-        banner.layer.cornerRadius = 18;
-        banner.layer.borderWidth = 1.0;
-        banner.layer.borderColor = [UIColor colorWithRed:0.92 green:0.12 blue:0.22 alpha:0.75].CGColor;
-        banner.layer.shadowColor = UIColor.blackColor.CGColor;
-        banner.layer.shadowOpacity = 0.55;
-        banner.layer.shadowRadius = 14;
-        banner.layer.shadowOffset = CGSizeMake(0, 6);
-
-        UIImageView *ico = [[UIImageView alloc] initWithFrame:CGRectMake(12, 15, 44, 44)];
-        ico.image = ZENLogoImage();
-        ico.contentMode = UIViewContentModeScaleAspectFill;
-        ico.layer.cornerRadius = 11;
-        ico.layer.masksToBounds = YES;
-        [banner addSubview:ico];
-
-        UILabel *tL = [[UILabel alloc] initWithFrame:CGRectMake(66, 13, w - 122, 20)];
-        tL.text = title.length ? title : @"AIM CORE PRO";
-        tL.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
-        tL.textColor = [UIColor colorWithWhite:0.04 alpha:1.0];
-        [banner addSubview:tL];
-
-        UILabel *nowL = [[UILabel alloc] initWithFrame:CGRectMake(w - 52, 14, 40, 16)];
-        nowL.text = @"now";
-        nowL.font = [UIFont systemFontOfSize:11 weight:UIFontWeightMedium];
-        nowL.textColor = [UIColor colorWithWhite:0.38 alpha:1.0];
-        nowL.textAlignment = NSTextAlignmentRight;
-        [banner addSubview:nowL];
-
-        UILabel *bL = [[UILabel alloc] initWithFrame:CGRectMake(66, 33, w - 78, 30)];
-        bL.text = body;
-        bL.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
-        bL.textColor = [UIColor colorWithWhite:0.12 alpha:1.0];
-        bL.numberOfLines = 2;
-        [banner addSubview:bL];
-
-        [win addSubview:banner];
-        [UIView animateWithDuration:0.42 delay:0 usingSpringWithDamping:0.78 initialSpringVelocity:0.6 options:0 animations:^{
-            banner.frame = CGRectMake(12, topInset, w, 74);
-        } completion:^(BOOL f) {
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [UIView animateWithDuration:0.28 animations:^{
-                    banner.frame = CGRectMake(12, -110, w, 74);
-                    banner.alpha = 0;
-                } completion:^(BOOL d){ [banner removeFromSuperview]; }];
-            });
-        }];
-    });
-}
-
-static BOOL ZENShownChannelGate = NO;
--(void)processNotificationsAndNotice:(ZENConfig*)c {
-    if (c.channelGateEnabled && !ZENShownChannelGate && ![self.view viewWithTag:9899]) {
-        ZENShownChannelGate = YES;
-        dispatch_async(dispatch_get_main_queue(), ^{ [self showJoinChannelGateModal]; });
-    }
+-(void)checkDeviceBan:(ZENConfig*)c {
     if (c.deviceBanned) {
         UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"DEVICE BANNED"
             message:@"This device has been permanently banned by Admin." preferredStyle:UIAlertControllerStyleAlert];
         [self presentViewController:ac animated:YES completion:nil];
         return;
     }
-    NSString *ackNotice = [[NSUserDefaults standardUserDefaults] stringForKey:@"jester_ack_notice"] ?: @"";
-    if (c.notice.length > 0 && ![ackNotice isEqualToString:c.notice] && !objc_getAssociatedObject(self, "JesterNoticeShown")) {
-        objc_setAssociatedObject(self, "JesterNoticeShown", c.notice, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        [self showNoticeModalWithTitle:@"NOTICE" body:c.notice];
-    }
-    if (c.notifications.count > 0) {
-        UNUserNotificationCenter *center = [UNUserNotificationCenter currentNotificationCenter];
-        void (^scheduleBlock)(BOOL) = ^(BOOL canSystemBanner) {
-            NSMutableArray *seen = [[[NSUserDefaults standardUserDefaults] arrayForKey:@"jester_seen_notifs"] mutableCopy] ?: [NSMutableArray array];
-            BOOL hasCaf = [[NSBundle mainBundle] pathForResource:@"jester_notif" ofType:@"caf"].length > 0;
-            NSMutableArray *toSave = [seen mutableCopy];
-            for (NSDictionary *n in c.notifications) {
-                NSString *nid = [NSString stringWithFormat:@"%@", n[@"id"] ?: @""];
-                if (!nid.length || [seen containsObject:nid]) continue;
-                [toSave addObject:nid];
-                NSString *tStr = [n[@"title"] isKindOfClass:NSString.class] ? n[@"title"] : @"AIM CORE PRO";
-                NSString *bStr = [n[@"body"] isKindOfClass:NSString.class] ? n[@"body"] : @"";
-                if (canSystemBanner) {
-                    UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-                    content.title = tStr;
-                    content.body = bStr;
-                    content.sound = hasCaf ? [UNNotificationSound soundNamed:@"jester_notif.caf"] : [UNNotificationSound defaultSound];
-                    UNTimeIntervalNotificationTrigger *trig = [UNTimeIntervalNotificationTrigger triggerWithTimeInterval:0.5 repeats:NO];
-                    UNNotificationRequest *req = [UNNotificationRequest requestWithIdentifier:[@"jester_" stringByAppendingString:nid] content:content trigger:trig];
-                    [center addNotificationRequest:req withCompletionHandler:^(NSError * _Nullable err) {
-                        if (!err) {
-                            dispatch_async(dispatch_get_main_queue(), ^{
-                                if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
-                                    ZENPlay(@"jester_notif");
-                                }
-                            });
-                        }
-                    }];
-                } else {
-                    dispatch_async(dispatch_get_main_queue(), ^{
-                        ZENPlay(@"jester_notif");
-                    });
-                }
-            }
-            if (toSave.count > 50) [toSave removeObjectsInRange:NSMakeRange(0, toSave.count - 50)];
-            [[NSUserDefaults standardUserDefaults] setObject:toSave forKey:@"jester_seen_notifs"];
-            [[NSUserDefaults standardUserDefaults] synchronize];
-        };
-        [center getNotificationSettingsWithCompletionHandler:^(UNNotificationSettings * _Nonnull settings) {
-            if (settings.authorizationStatus == UNAuthorizationStatusNotDetermined) {
-                [center requestAuthorizationWithOptions:(UNAuthorizationOptionAlert|UNAuthorizationOptionSound|UNAuthorizationOptionBadge) completionHandler:^(BOOL granted, NSError * _Nullable error) {
-                    scheduleBlock(granted);
-                }];
-            } else {
-                BOOL ok = (settings.authorizationStatus == UNAuthorizationStatusAuthorized || settings.authorizationStatus == UNAuthorizationStatusProvisional);
-                scheduleBlock(ok);
-            }
-        }];
-    }
 }
--(void)showJoinChannelGateModal {
-    UIView *bg = [[UIView alloc] initWithFrame:self.view.bounds];
-    bg.backgroundColor = [UIColor colorWithWhite:0 alpha:0.82]; bg.alpha = 0; bg.tag = 9899;
-    UIView *card = [UIView new]; card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = UIColor.whiteColor;
-    card.layer.cornerRadius = 22; card.layer.borderWidth = 1.4; card.layer.borderColor = ZENRed.CGColor;
-    card.layer.shadowColor = ZENRed.CGColor; card.layer.shadowRadius = 22; card.layer.shadowOpacity = 0.55; card.layer.shadowOffset = CGSizeZero;
-    [bg addSubview:card];
 
-    UILabel *tLbl = [UILabel new]; tLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    tLbl.text = @"JOIN OFFICIAL CHANNEL"; tLbl.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBlack];
-    tLbl.textColor = [UIColor colorWithWhite:0.04 alpha:1.0]; tLbl.textAlignment = NSTextAlignmentCenter;
-    [card addSubview:tLbl];
-
-    UILabel *mLbl = [UILabel new]; mLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    mLbl.text = @"Join our official WhatsApp Channel for updates, configs & support.";
-    mLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    mLbl.textColor = [UIColor colorWithWhite:0.16 alpha:1.0]; mLbl.textAlignment = NSTextAlignmentCenter; mLbl.numberOfLines = 0;
-    [card addSubview:mLbl];
-
-    UIButton *joinBtn = [UIButton buttonWithType:UIButtonTypeSystem]; joinBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [joinBtn setTitle:@"JOIN CHANNEL" forState:0];
-    [joinBtn setTitleColor:UIColor.whiteColor forState:0];
-    joinBtn.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBlack];
-    joinBtn.backgroundColor = ZENRed; joinBtn.layer.cornerRadius = 14;
-    [joinBtn addTarget:self action:@selector(openHardcodedChannelAction) forControlEvents:UIControlEventTouchUpInside];
-    [card addSubview:joinBtn];
-
-    [self.view addSubview:bg];
-    [NSLayoutConstraint activateConstraints:@[
-        [card.centerXAnchor constraintEqualToAnchor:bg.centerXAnchor],
-        [card.centerYAnchor constraintEqualToAnchor:bg.centerYAnchor],
-        [card.widthAnchor constraintEqualToConstant:315],
-        [tLbl.topAnchor constraintEqualToAnchor:card.topAnchor constant:22],
-        [tLbl.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [tLbl.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [mLbl.topAnchor constraintEqualToAnchor:tLbl.bottomAnchor constant:12],
-        [mLbl.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
-        [mLbl.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-18],
-        [joinBtn.topAnchor constraintEqualToAnchor:mLbl.bottomAnchor constant:18],
-        [joinBtn.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16],
-        [joinBtn.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [joinBtn.heightAnchor constraintEqualToConstant:46],
-        [joinBtn.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-20],
-    ]];
-    [UIView animateWithDuration:0.25 animations:^{ bg.alpha = 1.0; }];
-}
--(void)openHardcodedChannelAction {
-    NSURL *u = [NSURL URLWithString:@"https://YOUR_CHANNEL_LINK"];
-    if (u) {
-        [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                [self closeJoinChannelGateModal];
-            });
-        }];
-    }
-}
--(void)closeJoinChannelGateModal {
-    UIView *bg = [self.view viewWithTag:9899];
-    if (bg) [UIView animateWithDuration:0.2 animations:^{ bg.alpha = 0; } completion:^(BOOL f){ [bg removeFromSuperview]; }];
-}
--(void)showNoticeModalWithTitle:(NSString*)title body:(NSString*)body {
-    UIView *bg = [[UIView alloc] initWithFrame:self.view.bounds];
-    bg.backgroundColor = [UIColor colorWithWhite:0 alpha:0.78]; bg.alpha = 0; bg.tag = 9888;
-    UIView *card = [UIView new]; card.translatesAutoresizingMaskIntoConstraints = NO;
-    card.backgroundColor = UIColor.whiteColor;
-    card.layer.cornerRadius = 22; card.layer.borderWidth = 1.4; card.layer.borderColor = ZENRed.CGColor;
-    [bg addSubview:card];
-    UILabel *tLbl = [UILabel new]; tLbl.translatesAutoresizingMaskIntoConstraints = NO;
-    tLbl.text = title; tLbl.font = [UIFont systemFontOfSize:17 weight:UIFontWeightBlack];
-    tLbl.textColor = [UIColor colorWithWhite:0.04 alpha:1.0]; tLbl.textAlignment = NSTextAlignmentCenter; [card addSubview:tLbl];
-    UITextView *tv = [UITextView new]; tv.translatesAutoresizingMaskIntoConstraints = NO;
-    tv.backgroundColor = [UIColor colorWithWhite:0.97 alpha:1.0];
-    tv.layer.cornerRadius = 14; tv.textColor = [UIColor colorWithWhite:0.05 alpha:1.0];
-    tv.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightMedium];
-    tv.text = body; tv.editable = NO; tv.textContainerInset = UIEdgeInsetsMake(12, 12, 12, 12); [card addSubview:tv];
-    UIButton *okBtn = [UIButton buttonWithType:UIButtonTypeSystem]; okBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    [okBtn setTitle:@"GOT IT" forState:0]; [okBtn setTitleColor:UIColor.whiteColor forState:0];
-    okBtn.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBlack];
-    okBtn.backgroundColor = ZENRed; okBtn.layer.cornerRadius = 14;
-    [okBtn addTarget:self action:@selector(closeNoticeModal) forControlEvents:UIControlEventTouchUpInside]; [card addSubview:okBtn];
-    [self.view addSubview:bg];
-    [NSLayoutConstraint activateConstraints:@[
-        [card.centerXAnchor constraintEqualToAnchor:bg.centerXAnchor], [card.centerYAnchor constraintEqualToAnchor:bg.centerYAnchor], [card.widthAnchor constraintEqualToConstant:315],
-        [tLbl.topAnchor constraintEqualToAnchor:card.topAnchor constant:20], [tLbl.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16], [tLbl.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16],
-        [tv.topAnchor constraintEqualToAnchor:tLbl.bottomAnchor constant:14], [tv.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16], [tv.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16], [tv.heightAnchor constraintEqualToConstant:190],
-        [okBtn.topAnchor constraintEqualToAnchor:tv.bottomAnchor constant:16], [okBtn.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:16], [okBtn.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-16], [okBtn.heightAnchor constraintEqualToConstant:44], [okBtn.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-18],
-    ]];
-    [UIView animateWithDuration:0.25 animations:^{ bg.alpha = 1.0; }];
-}
--(void)closeNoticeModal {
-    id shown = objc_getAssociatedObject(self, "JesterNoticeShown");
-    if ([shown isKindOfClass:NSString.class] && [shown length] > 0) {
-        [[NSUserDefaults standardUserDefaults] setObject:shown forKey:@"jester_ack_notice"];
-        [[NSUserDefaults standardUserDefaults] synchronize];
-    }
-    UIView *bg = [self.view viewWithTag:9888];
-    if (bg) [UIView animateWithDuration:0.2 animations:^{ bg.alpha = 0; } completion:^(BOOL f){ [bg removeFromSuperview]; }];
-}
--(void)clearAllNotificationsTap {
-    NSMutableArray *cleared = [[[NSUserDefaults standardUserDefaults] arrayForKey:@"jester_cleared_notifs"] mutableCopy] ?: [NSMutableArray array];
-    for (NSDictionary *n in _cfg.notifications) {
-        NSString *nid = [NSString stringWithFormat:@"%@", n[@"id"] ?: @""];
-        if (nid.length && ![cleared containsObject:nid]) [cleared addObject:nid];
-    }
-    [[NSUserDefaults standardUserDefaults] setObject:cleared forKey:@"jester_cleared_notifs"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
-    [[UNUserNotificationCenter currentNotificationCenter] removeAllDeliveredNotifications];
-    [[UNUserNotificationCenter currentNotificationCenter] removeAllPendingNotificationRequests];
-    [self closeNoticeModal];
-}
--(void)openNotificationsModal {
-    NSArray *cleared = [[NSUserDefaults standardUserDefaults] arrayForKey:@"jester_cleared_notifs"] ?: @[];
-    NSMutableString *txt = [NSMutableString string];
-    if (_cfg.notice.length > 0) [txt appendFormat:@"STARTUP NOTICE:\n%@\n\n", _cfg.notice];
-    NSInteger shownCnt = 0;
-    for (NSDictionary *n in _cfg.notifications) {
-        NSString *nid = [NSString stringWithFormat:@"%@", n[@"id"] ?: @""];
-        if (nid.length && [cleared containsObject:nid]) continue;
-        [txt appendFormat:@"• %@ (%@)\n%@\n\n", n[@"title"] ?: @"JESTER", n[@"time"] ?: @"", n[@"body"] ?: @""];
-        shownCnt++;
-    }
-    if (shownCnt == 0) {
-        [txt appendString:@"No notifications yet."];
-    }
-    [self showNoticeModalWithTitle:@"NOTIFICATIONS" body:txt];
-    UIView *bg = [self.view viewWithTag:9888];
-    UIView *card = bg.subviews.firstObject;
-    if (card && shownCnt > 0) {
-        UIButton *clr = [UIButton buttonWithType:UIButtonTypeSystem];
-        clr.translatesAutoresizingMaskIntoConstraints = NO;
-        [clr setTitle:@"CLEAR" forState:0];
-        [clr setTitleColor:[UIColor colorWithRed:1 green:0.45 blue:0.5 alpha:1] forState:0];
-        clr.titleLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBlack];
-        [clr addTarget:self action:@selector(clearAllNotificationsTap) forControlEvents:UIControlEventTouchUpInside];
-        [card addSubview:clr];
-        [NSLayoutConstraint activateConstraints:@[
-            [clr.topAnchor constraintEqualToAnchor:card.topAnchor constant:16],
-            [clr.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-14],
-        ]];
-    }
-}
 -(void)cleanGameCacheTap:(UIButton*)btn {
     BOOL isMax = (btn.tag == 101) ? YES : (btn.tag == 100 ? NO : [self.selectedGameMode isEqualToString:@"FFMAX"]);
     NSString *mode = isMax ? @"FFMAX" : @"FFTH";
@@ -4775,7 +4475,6 @@ static BOOL ZENShownChannelGate = NO;
 // ── ZENMaintenanceVC ────────────────────────────────────────────────
 @interface ZENMaintenanceVC : UIViewController
 @property (nonatomic, copy) NSString *message;
-@property (nonatomic, copy) NSString *channelUrl;
 @property (nonatomic, copy) void(^onRetrySuccess)(void);
 @end
 
@@ -4843,18 +4542,6 @@ static BOOL ZENShownChannelGate = NO;
     [retryBtn addTarget:self action:@selector(retryTap) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:retryBtn];
     
-    // Button 2: Official Channel (Green Glass Button)
-    UIButton *chanBtn = [UIButton buttonWithType:UIButtonTypeCustom];
-    chanBtn.translatesAutoresizingMaskIntoConstraints = NO;
-    chanBtn.backgroundColor = UIColor.whiteColor;
-    chanBtn.layer.cornerRadius = 18;
-    chanBtn.layer.borderColor = [UIColor colorWithRed:0.2 green:0.85 blue:0.4 alpha:0.7].CGColor;
-    chanBtn.layer.borderWidth = 1.2;
-    [chanBtn setTitle:@"Official Channel" forState:UIControlStateNormal];
-    [chanBtn setTitleColor:ZENGray forState:UIControlStateNormal];
-    chanBtn.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
-    [chanBtn addTarget:self action:@selector(channelTap) forControlEvents:UIControlEventTouchUpInside];
-    [self.view addSubview:chanBtn];
     
     _sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     _sp.translatesAutoresizingMaskIntoConstraints = NO;
@@ -4892,13 +4579,9 @@ static BOOL ZENShownChannelGate = NO;
         [retryBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
         [retryBtn.heightAnchor constraintEqualToConstant:54],
         
-        [chanBtn.topAnchor constraintEqualToAnchor:retryBtn.bottomAnchor constant:14],
-        [chanBtn.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:24],
-        [chanBtn.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-24],
-        [chanBtn.heightAnchor constraintEqualToConstant:54],
         
         [_sp.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
-        [_sp.topAnchor constraintEqualToAnchor:chanBtn.bottomAnchor constant:12],
+        [_sp.topAnchor constraintEqualToAnchor:retryBtn.bottomAnchor constant:12],
         
         [foot.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-16],
         [foot.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
@@ -4922,13 +4605,6 @@ static BOOL ZENShownChannelGate = NO;
     }];
 }
 
--(void)channelTap {
-    NSString *urlStr = @"https://t.me/zenpanels";
-    NSURL *url = [NSURL URLWithString:urlStr];
-    if (url) {
-        [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
-    }
-}
 @end
 
 // ── ZENFilesGateVC (Files Access + ESign/GBox/Filza/3105/WQFiles Scan Gate) ─
@@ -5497,7 +5173,6 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     [super viewDidLoad];
     self.view.frame=UIScreen.mainScreen.bounds;
     self.view.backgroundColor=UIColor.whiteColor;
-    [[UNUserNotificationCenter currentNotificationCenter] requestAuthorizationWithOptions:(UNAuthorizationOptionAlert|UNAuthorizationOptionSound|UNAuthorizationOptionBadge) completionHandler:^(BOOL g, NSError *e){}];
     [self showLoadingScreen];
 }
 -(void)showLoadingScreen{
@@ -5691,7 +5366,7 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
                 return;
             }
             if (c && c.maintenance) {
-                [self showMaintenanceWithMessage:c.maintMsg channel:c.officialChannel];
+                [self showMaintenanceWithMessage:c.maintMsg];
                 [loader removeFromSuperview];
             } else {
                 NSString *savedKey = [[NSUserDefaults standardUserDefaults] stringForKey:kSavedKey];
@@ -5895,11 +5570,10 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     }
 }
 
--(void)showMaintenanceWithMessage:(NSString*)msg channel:(NSString*)chan {
+-(void)showMaintenanceWithMessage:(NSString*)msg {
     for(UIViewController*c in self.childViewControllers){[c willMoveToParentViewController:nil];[c.view removeFromSuperview];[c removeFromParentViewController];}
     ZENMaintenanceVC *m = [ZENMaintenanceVC new];
     m.message = msg;
-    m.channelUrl = chan;
     __weak typeof(self) ws = self;
     m.onRetrySuccess = ^{
         [ws showLoadingScreen];
