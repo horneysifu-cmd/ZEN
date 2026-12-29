@@ -847,6 +847,26 @@ static void ZENSyncRemoteMedia(ZENConfig *c) {
 }
 
 // ── ZENSlotCell ────────────────────────────────────────────────────
+static UIImage *AIMPremiumTile(NSString *symbol) {
+    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(96,96)];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef cg=ctx.CGContext;
+        UIBezierPath *tile=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(3,3,90,90) cornerRadius:20];
+        CGContextSaveGState(cg); [tile addClip];
+        CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
+        NSArray *colors=@[(__bridge id)[UIColor colorWithWhite:1 alpha:1].CGColor,(__bridge id)[UIColor colorWithRed:.96 green:.92 blue:.93 alpha:1].CGColor,(__bridge id)[UIColor colorWithWhite:.80 alpha:1].CGColor];
+        CGFloat stops[]={0,.52,1};
+        CGGradientRef g=CGGradientCreateWithColors(cs,(__bridge CFArrayRef)colors,stops);
+        CGContextDrawLinearGradient(cg,g,CGPointMake(8,4),CGPointMake(88,96),0);
+        CGGradientRelease(g); CGColorSpaceRelease(cs); CGContextRestoreGState(cg);
+        [[ZENRed colorWithAlphaComponent:.32] setStroke]; tile.lineWidth=1.4; [tile stroke];
+        UIImageSymbolConfiguration *cfg=[UIImageSymbolConfiguration configurationWithPointSize:49 weight:UIImageSymbolWeightSemibold];
+        UIImage *glyph=[UIImage systemImageNamed:symbol withConfiguration:cfg] ?: [UIImage systemImageNamed:@"scope" withConfiguration:cfg];
+        UIImage *ink=[glyph imageWithTintColor:ZENRed renderingMode:UIImageRenderingModeAlwaysOriginal];
+        CGContextSaveGState(cg); CGContextSetShadowWithColor(cg,CGSizeMake(0,2),2,[UIColor colorWithWhite:0 alpha:.28].CGColor);
+        [ink drawInRect:CGRectMake(19,19,58,58)]; CGContextRestoreGState(cg);
+    }];
+}
 @interface ZENSlotCell : UITableViewCell
 -(void)configure:(ZENSlot*)s idx:(NSInteger)idx;
 -(void)setStatus:(NSString*)st color:(UIColor*)c;
@@ -886,7 +906,7 @@ static void ZENSyncRemoteMedia(ZENConfig *c) {
     _num.translatesAutoresizingMaskIntoConstraints = NO;
     _num.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightBold];
     [_numBadge addSubview:_num];
-    _aimIcon=[UIImageView new];_aimIcon.translatesAutoresizingMaskIntoConstraints=NO;_aimIcon.contentMode=UIViewContentModeScaleAspectFit;_aimIcon.image=ZENLogoImage();[_numBadge addSubview:_aimIcon];_num.hidden=YES;
+    _aimIcon=[UIImageView new];_aimIcon.translatesAutoresizingMaskIntoConstraints=NO;_aimIcon.contentMode=UIViewContentModeScaleAspectFit;_aimIcon.image=[UIImage systemImageNamed:@"scope"];[_numBadge addSubview:_aimIcon];_num.hidden=YES;
     
     _name = [UILabel new];
     _name.translatesAutoresizingMaskIntoConstraints = NO;
@@ -954,7 +974,7 @@ static void ZENSyncRemoteMedia(ZENConfig *c) {
     return self;
 }
 -(void)configure:(ZENSlot*)s idx:(NSInteger)idx {
-    _num.text=@""; _aimIcon.image=ZENLogoImage();
+    _num.text=@""; NSArray *icons=@[@"scope",@"viewfinder",@"dot.scope",@"sparkles",@"shield.lefthalf.filled"]; _aimIcon.image=AIMPremiumTile(icons[(NSUInteger)MAX(0,idx)%icons.count]);
     _num.font=[UIFont systemFontOfSize:1];
     _aimIcon.alpha=s.locked?.45:1;
     _numBadge.hidden = NO;
@@ -1340,16 +1360,14 @@ static void ZENApplyModernButton(UIButton *btn) {
         ZENAddFallingParticles(self.view);
     });
 
-    // Approved AIM CORE PRO chocolate-glass artwork, without a ring or banner.
+    // Approved static HD AIM CORE PRO chocolate-glass artwork, without a ring or banner.
     UIImageView *heroImg = [UIImageView new]; heroImg.translatesAutoresizingMaskIntoConstraints = NO;
     heroImg.contentMode = UIViewContentModeScaleAspectFit;
     heroImg.backgroundColor = UIColor.clearColor;
     heroImg.userInteractionEnabled = NO;
     heroImg.isAccessibilityElement = YES;
     heroImg.accessibilityLabel = @"AIM CORE PRO";
-    UIImage *stillBrand = [UIImage imageNamed:@"AIMActivationBrand.png"];
-    UIImage *animatedBrand = UIAccessibilityIsReduceMotionEnabled() ? nil : ZENLoadAnimatedGIF(@"AIMActivationBrand.gif");
-    heroImg.image = animatedBrand ?: stillBrand;
+    heroImg.image = [UIImage imageNamed:@"AIMActivationBrand.png"];
     [self.view addSubview:heroImg];
 
     // Keep the existing metadata internally, but never display or announce it.
@@ -1360,7 +1378,7 @@ static void ZENApplyModernButton(UIButton *btn) {
     devInfo.accessibilityElementsHidden = YES;
     [self.view addSubview:devInfo];
 
-    NSLayoutConstraint *brandPreferredWidth = [heroImg.widthAnchor constraintEqualToConstant:248];
+    NSLayoutConstraint *brandPreferredWidth = [heroImg.widthAnchor constraintEqualToAnchor:self.view.widthAnchor multiplier:0.81];
     brandPreferredWidth.priority = UILayoutPriorityDefaultHigh;
     NSLayoutConstraint *brandSafeTop = [heroImg.topAnchor constraintGreaterThanOrEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:8];
     brandSafeTop.priority = UILayoutPriorityDefaultHigh + 1;
@@ -1368,7 +1386,8 @@ static void ZENApplyModernButton(UIButton *btn) {
         brandPreferredWidth, brandSafeTop,
         [heroImg.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         [heroImg.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-44],
-        [heroImg.heightAnchor constraintEqualToAnchor:heroImg.widthAnchor multiplier:376.0/512.0]
+        [heroImg.widthAnchor constraintLessThanOrEqualToConstant:440],
+        [heroImg.heightAnchor constraintEqualToAnchor:heroImg.widthAnchor multiplier:565.0/690.0]
     ]];
 
     // Dark Red Glass Login Card
@@ -1457,7 +1476,7 @@ static void ZENApplyModernButton(UIButton *btn) {
     [_btn addTarget:self action:@selector(activate) forControlEvents:UIControlEventTouchUpInside];
     [_card addSubview:_btn];
     ZENApplyModernButton(_btn);
-    // Keep ENTER in the exact center of the visible screen area above the keyboard.
+    // Preserve the approved tall-screen proportions while allowing the keyboard to move the form.
     UILayoutGuide *visibleGuide=[[UILayoutGuide alloc]init];
     [self.view addLayoutGuide:visibleGuide];
     [NSLayoutConstraint activateConstraints:@[
@@ -1467,6 +1486,16 @@ static void ZENApplyModernButton(UIButton *btn) {
         [visibleGuide.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor]
     ]];
     
+    UILayoutGuide *brandPositionGuide = [[UILayoutGuide alloc] init];
+    [self.view addLayoutGuide:brandPositionGuide];
+    [NSLayoutConstraint activateConstraints:@[
+        [brandPositionGuide.topAnchor constraintEqualToAnchor:visibleGuide.topAnchor],
+        [brandPositionGuide.leadingAnchor constraintEqualToAnchor:visibleGuide.leadingAnchor],
+        [brandPositionGuide.trailingAnchor constraintEqualToAnchor:visibleGuide.trailingAnchor],
+        [brandPositionGuide.heightAnchor constraintEqualToAnchor:visibleGuide.heightAnchor multiplier:0.57],
+        [brandPositionGuide.bottomAnchor constraintEqualToAnchor:_card.centerYAnchor]
+    ]];
+
     _msg=[UILabel new];_msg.translatesAutoresizingMaskIntoConstraints=NO;
     _msg.textAlignment=NSTextAlignmentCenter;_msg.font=[UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightBold];
     _msg.numberOfLines=2;[self.view addSubview:_msg];
@@ -1489,9 +1518,8 @@ static void ZENApplyModernButton(UIButton *btn) {
     [NSLayoutConstraint activateConstraints:@[
         [_card.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:22],
         [_card.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-22],
-        [_card.centerYAnchor constraintEqualToAnchor:visibleGuide.centerYAnchor],
         
-        [heroImg.bottomAnchor constraintEqualToAnchor:_card.topAnchor constant:-28],
+        [heroImg.bottomAnchor constraintEqualToAnchor:_card.topAnchor constant:-34],
         [devInfo.bottomAnchor constraintEqualToAnchor:_card.topAnchor constant:-14],
         [devInfo.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
         
