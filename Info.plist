@@ -11,18 +11,14 @@
     <string>AIM CORE PRO</string>
     <key>CFBundleIconFiles</key>
     <array>
-        <string>ZenLogo.jpeg</string>
+        <string>AppIcon60x60</string>
     </array>
     <key>CFBundleIcons</key>
     <dict>
         <key>CFBundlePrimaryIcon</key>
         <dict>
             <key>CFBundleIconFiles</key>
-            <array>
-                <string>ZenLogo.jpeg</string>
-            </array>
-            <key>CFBundleIconName</key>
-            <string>ZenLogo.jpeg</string>
+            <array><string>AppIcon60x60</string></array>
         </dict>
     </dict>
     <key>CFBundleIcons~ipad</key>
@@ -30,11 +26,7 @@
         <key>CFBundlePrimaryIcon</key>
         <dict>
             <key>CFBundleIconFiles</key>
-            <array>
-                <string>ZenLogo.jpeg</string>
-            </array>
-            <key>CFBundleIconName</key>
-            <string>ZenLogo.jpeg</string>
+            <array><string>AppIcon60x60</string><string>AppIcon76x76</string><string>AppIcon83.5x83.5</string></array>
         </dict>
     </dict>
     <key>CFBundleExecutable</key>
@@ -53,8 +45,13 @@
     <true/>
     <key>UIRequiresFullScreen</key>
     <true/>
-    <key>UILaunchStoryboardName</key>
-    <string>LaunchScreen</string>
+    <key>UILaunchScreen</key>
+    <dict>
+        <key>UIImageName</key>
+        <string>AIMLaunchLogo</string>
+        <key>UIImageRespectsSafeAreaInsets</key>
+        <true/>
+    </dict>
     <key>UIViewControllerBasedStatusBarAppearance</key>
     <true/>
     <key>UIRequiredDeviceCapabilities</key>

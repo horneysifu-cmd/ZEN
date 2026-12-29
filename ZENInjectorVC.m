@@ -847,26 +847,6 @@ static void ZENSyncRemoteMedia(ZENConfig *c) {
 }
 
 // ── ZENSlotCell ────────────────────────────────────────────────────
-static UIImage *AIMPremiumTile(NSString *symbol) {
-    UIGraphicsImageRenderer *renderer=[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(96,96)];
-    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef cg=ctx.CGContext;
-        UIBezierPath *tile=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(3,3,90,90) cornerRadius:20];
-        CGContextSaveGState(cg); [tile addClip];
-        CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-        NSArray *colors=@[(__bridge id)[UIColor colorWithWhite:1 alpha:1].CGColor,(__bridge id)[UIColor colorWithRed:.96 green:.92 blue:.93 alpha:1].CGColor,(__bridge id)[UIColor colorWithWhite:.80 alpha:1].CGColor];
-        CGFloat stops[]={0,.52,1};
-        CGGradientRef g=CGGradientCreateWithColors(cs,(__bridge CFArrayRef)colors,stops);
-        CGContextDrawLinearGradient(cg,g,CGPointMake(8,4),CGPointMake(88,96),0);
-        CGGradientRelease(g); CGColorSpaceRelease(cs); CGContextRestoreGState(cg);
-        [[ZENRed colorWithAlphaComponent:.32] setStroke]; tile.lineWidth=1.4; [tile stroke];
-        UIImageSymbolConfiguration *cfg=[UIImageSymbolConfiguration configurationWithPointSize:49 weight:UIImageSymbolWeightSemibold];
-        UIImage *glyph=[UIImage systemImageNamed:symbol withConfiguration:cfg] ?: [UIImage systemImageNamed:@"scope" withConfiguration:cfg];
-        UIImage *ink=[glyph imageWithTintColor:ZENRed renderingMode:UIImageRenderingModeAlwaysOriginal];
-        CGContextSaveGState(cg); CGContextSetShadowWithColor(cg,CGSizeMake(0,2),2,[UIColor colorWithWhite:0 alpha:.28].CGColor);
-        [ink drawInRect:CGRectMake(19,19,58,58)]; CGContextRestoreGState(cg);
-    }];
-}
 @interface ZENSlotCell : UITableViewCell
 -(void)configure:(ZENSlot*)s idx:(NSInteger)idx;
 -(void)setStatus:(NSString*)st color:(UIColor*)c;
@@ -906,7 +886,7 @@ static UIImage *AIMPremiumTile(NSString *symbol) {
     _num.translatesAutoresizingMaskIntoConstraints = NO;
     _num.font = [UIFont monospacedSystemFontOfSize:11 weight:UIFontWeightBold];
     [_numBadge addSubview:_num];
-    _aimIcon=[UIImageView new];_aimIcon.translatesAutoresizingMaskIntoConstraints=NO;_aimIcon.contentMode=UIViewContentModeScaleAspectFit;_aimIcon.image=[UIImage systemImageNamed:@"scope"];[_numBadge addSubview:_aimIcon];_num.hidden=YES;
+    _aimIcon=[UIImageView new];_aimIcon.translatesAutoresizingMaskIntoConstraints=NO;_aimIcon.contentMode=UIViewContentModeScaleAspectFit;_aimIcon.image=ZENLogoImage();[_numBadge addSubview:_aimIcon];_num.hidden=YES;
     
     _name = [UILabel new];
     _name.translatesAutoresizingMaskIntoConstraints = NO;
@@ -974,7 +954,7 @@ static UIImage *AIMPremiumTile(NSString *symbol) {
     return self;
 }
 -(void)configure:(ZENSlot*)s idx:(NSInteger)idx {
-    _num.text=@""; NSArray *icons=@[@"scope",@"viewfinder",@"dot.scope",@"sparkles",@"shield.lefthalf.filled"]; _aimIcon.image=AIMPremiumTile(icons[(NSUInteger)MAX(0,idx)%icons.count]);
+    _num.text=@""; _aimIcon.image=ZENLogoImage();
     _num.font=[UIFont systemFontOfSize:1];
     _aimIcon.alpha=s.locked?.45:1;
     _numBadge.hidden = NO;
@@ -1104,37 +1084,7 @@ static UIImage* ZENFixOrientation(UIImage* src) {
     self.sw.alpha = s.locked ? 0.35 : 1.0;
     self.statusLbl.text = s.locked ? @"Locked" : @"";
     self.statusLbl.textColor = s.locked ? [UIColor colorWithRed:0.95 green:0.25 blue:0.35 alpha:1.0] : ZENGray;
-    _photo.image=nil;
-    NSString *imgUrlStr = s.imageUrl ?: @"";
-    if ([imgUrlStr containsString:@"YOUR_SERVER_IP"]) {
-        imgUrlStr = [imgUrlStr stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-        imgUrlStr = [imgUrlStr stringByReplacingOccurrencesOfString:@"http://YOUR_SERVER_IP:YOUR_PORT" withString:kServerBase];
-    }
-    if (imgUrlStr.length > 0 && ![imgUrlStr hasPrefix:@"http://"] && ![imgUrlStr hasPrefix:@"https://"]) {
-        if (![imgUrlStr hasPrefix:@"/"]) {
-            imgUrlStr = [NSString stringWithFormat:@"%@/%@", kServerBase, imgUrlStr];
-        } else {
-            imgUrlStr = [NSString stringWithFormat:@"%@%@", kServerBase, imgUrlStr];
-        }
-    }
-    if (!imgUrlStr.length && s.slotId > 0) {
-        imgUrlStr = [NSString stringWithFormat:@"%@/slot-cover/3/%ld", kServerBase, (long)s.slotId];
-    }
-    if (imgUrlStr.length) {
-        NSMutableURLRequest *imgReq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:imgUrlStr]];
-        [imgReq setCachePolicy:NSURLRequestReloadIgnoringLocalCacheData];
-        imgReq.timeoutInterval = 15.0;
-        [imgReq setValue:[[NSUserDefaults standardUserDefaults] stringForKey:kSavedKey] ?: @"" forHTTPHeaderField:@"X-Auth-Key"];
-        [imgReq setValue:ZENGetHWID() forHTTPHeaderField:@"X-HWID"];
-        [imgReq setValue:@"ZENInjectorApp/3.0" forHTTPHeaderField:@"User-Agent"];
-        [[ZENSecureSession() dataTaskWithRequest:imgReq completionHandler:^(NSData*d, NSURLResponse*r, NSError*e){
-            if(d && d.length > 100){
-                UIImage*raw=[UIImage imageWithData:d];
-                UIImage*img=ZENFixOrientation(raw);
-                if(img)dispatch_async(dispatch_get_main_queue(),^{self->_photo.image=img;});
-            }
-        }] resume];
-    }
+    _photo.image=ZENLogoImage();
 }
 -(void)setStatus:(NSString*)st color:(UIColor*)c{self.statusLbl.text=st;self.statusLbl.textColor=c?:ZENGray;}
 -(void)swCh:(UISwitch*)s{if(self.onToggle)self.onToggle(s.isOn);}
@@ -1287,7 +1237,7 @@ static UIImage *ZENLogoImage(void) {
     static UIImage *cached = nil;
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
-        cached = [UIImage imageNamed:@"ZenLogo.jpeg"];
+        cached = [[UIImage imageNamed:@"AIMLogo.png"] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
     });
     return cached;
 }
@@ -1403,9 +1353,9 @@ static void ZENApplyModernButton(UIButton *btn) {
     [self.view addSubview:heroRing];
 
     UIImageView *heroImg = [UIImageView new]; heroImg.translatesAutoresizingMaskIntoConstraints = NO;
-    heroImg.contentMode = UIViewContentModeScaleAspectFill;
-    heroImg.layer.cornerRadius = 28; heroImg.layer.masksToBounds = YES;
-    heroImg.image = ZENLogoImage() ?: [UIImage systemImageNamed:@"crown.fill"];
+    heroImg.contentMode = UIViewContentModeScaleAspectFit;
+    heroImg.layer.cornerRadius = 10; heroImg.layer.masksToBounds = YES;
+    heroImg.image = ZENLogoImage();
     heroImg.tintColor = ZENRed;
     [heroRing addSubview:heroImg];
 
@@ -2521,8 +2471,8 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     [overlay addSubview:typeView];
     
     UIImageView *modeLogo = [UIImageView new]; modeLogo.translatesAutoresizingMaskIntoConstraints = NO;
-    modeLogo.contentMode = UIViewContentModeScaleAspectFill;
-    modeLogo.layer.cornerRadius = 26; modeLogo.layer.masksToBounds = YES;
+    modeLogo.contentMode = UIViewContentModeScaleAspectFit;
+    modeLogo.layer.cornerRadius = 10; modeLogo.layer.masksToBounds = YES;
     modeLogo.layer.borderWidth = 1.5; modeLogo.layer.borderColor = [ZENRed colorWithAlphaComponent:0.8].CGColor;
     modeLogo.image=ZENLogoImage();
     [typeView addSubview:modeLogo];
@@ -3899,7 +3849,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     hIcon.contentMode = UIViewContentModeScaleAspectFit;
     hIcon.layer.cornerRadius = 12; hIcon.layer.masksToBounds = YES;
     hIcon.layer.borderWidth = 1.0; hIcon.layer.borderColor = [ZENRed colorWithAlphaComponent:0.75].CGColor;
-    hIcon.image=AIMPremiumTile(@"scope");
+    hIcon.image=ZENLogoImage();
     [brand addSubview:hIcon];
 
     UILabel *hTitle = [UILabel new]; hTitle.translatesAutoresizingMaskIntoConstraints = NO;
@@ -5195,9 +5145,9 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     [loadCard addSubview:loadRing];
 
     UIImageView *loadLogo = [UIImageView new]; loadLogo.translatesAutoresizingMaskIntoConstraints = NO;
-    loadLogo.contentMode = UIViewContentModeScaleAspectFill;
-    loadLogo.layer.cornerRadius = 35; loadLogo.layer.masksToBounds = YES;
-    loadLogo.image = [UIImage imageNamed:@"App Logo"] ?: [UIImage imageNamed:@"AppLogo"] ?: [UIImage imageNamed:@"app_logo"] ?: ZENLogoImage() ?: [UIImage systemImageNamed:@"crown.fill"];
+    loadLogo.contentMode = UIViewContentModeScaleAspectFit;
+    loadLogo.layer.cornerRadius = 12; loadLogo.layer.masksToBounds = YES;
+    loadLogo.image = ZENLogoImage();
     loadLogo.tintColor = ZENRed;
     [loadRing addSubview:loadLogo];
 
