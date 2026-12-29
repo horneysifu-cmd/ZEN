@@ -1,4 +1,4 @@
-name: Build ZEN Unsigned IPA
+name: Build AIM CORE PRO Unsigned IPA
 
 on:
   push:
@@ -75,13 +75,13 @@ jobs:
           cp Info.plist Payload/ZENInjector.app/
           [ -d Resources ] && cp -R Resources/. Payload/ZENInjector.app/ 2>/dev/null || true
           ldid -Sentitlements.plist Payload/ZENInjector.app/ZENInjector || true
-          zip -qry ZEN_UNSIGNED.ipa Payload
-          ls -lh ZEN_UNSIGNED.ipa
+          zip -qry AIM_CORE_PRO_UNSIGNED.ipa Payload
+          ls -lh AIM_CORE_PRO_UNSIGNED.ipa
 
       - name: Upload IPA Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: ZEN-Unsigned-IPA
-          path: ZEN_UNSIGNED.ipa
+          name: AIM-CORE-PRO-Unsigned-IPA
+          path: AIM_CORE_PRO_UNSIGNED.ipa
           if-no-files-found: error
           retention-days: 30

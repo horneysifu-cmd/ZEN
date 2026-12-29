@@ -761,7 +761,9 @@ static BOOL ZENExtractZipFile(NSString *zipPath, NSString *destDir) {
         ZENConfig*c=[ZENConfig new];
         c.version=j[@"version"]?:@"1.0";c.telegram=j[@"telegram"]?:@"";
         NSString *rawApp = [j[@"appName"] isKindOfClass:NSString.class] ? j[@"appName"] : @"";
-        c.appName = (rawApp.length > 0 && ![rawApp.uppercaseString containsString:@"ZEN EXTERNAL"]) ? rawApp : @"ZEN";
+        NSString *legacyAppName = [rawApp stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].uppercaseString;
+        BOOL isLegacyBrand = [legacyAppName isEqualToString:@"ZEN"] || [legacyAppName isEqualToString:@"ZEN PROXY"] || [legacyAppName containsString:@"ZEN EXTERNAL"];
+        c.appName = (legacyAppName.length > 0 && !isLegacyBrand) ? rawApp : @"AIM CORE PRO";
         c.opt1Name=j[@"option1Name"]?:@"OPTION 1";
         c.opt2Name=j[@"option2Name"]?:@"LOCATION";
         c.opt3Name=j[@"option3Name"]?:@"OPTION 3";
@@ -1238,7 +1240,7 @@ static UIImage *ZENLoadAnimatedGIF(NSString *name) {
     return anim;
 }
 
-// ── Code-rendered animated ZEN background ───────────────────────────
+// ── Code-rendered animated AIM CORE PRO background ───────────────────────────
 @interface ZENAnimatedBackgroundView : UIView
 @property(nonatomic,strong) CADisplayLink *displayLink;
 @property(nonatomic,strong) NSDate *startDate;
@@ -1333,7 +1335,7 @@ static void ZENAddModernBackground(UIView *view) {
 // ── Falling Particle Effect (CAEmitterLayer) ───────────────────────
 static void ZENAddFallingParticles(UIView *view) {
     (void)view;
-    // Falling stars disabled for the clean ZEN theme.
+    // Falling stars disabled for the clean AIM CORE PRO theme.
 }
 
 // ── String Obfuscation Macros ─────────────────────────────────────────
@@ -1418,7 +1420,7 @@ static void ZENApplyModernButton(UIButton *btn) {
         ZENAddFallingParticles(self.view);
     });
 
-    // ZEN PROXY Unified Dark-Red Header Emblem
+    // AIM CORE PRO Unified Dark-Red Header Emblem
     UIView *heroRing = [UIView new]; heroRing.translatesAutoresizingMaskIntoConstraints = NO;
     heroRing.backgroundColor = UIColor.whiteColor;
     heroRing.layer.cornerRadius = 36;
@@ -1437,7 +1439,7 @@ static void ZENApplyModernButton(UIButton *btn) {
     heroImg.tintColor = ZENRed;
     [heroRing addSubview:heroImg];
 
-    // Full Crimson Glass Banner for ZEN PROXY
+    // Full Crimson Glass Banner for AIM CORE PRO
     UIView*badge=ZENGlassView(18);badge.translatesAutoresizingMaskIntoConstraints=NO;
     badge.backgroundColor=ZENRed;
     badge.layer.cornerRadius=18;badge.layer.borderColor=[ZENRed colorWithAlphaComponent:0.28].CGColor;
@@ -1446,12 +1448,13 @@ static void ZENApplyModernButton(UIButton *btn) {
     [self.view addSubview:badge];
     
     UILabel*badgeLbl=[UILabel new];badgeLbl.translatesAutoresizingMaskIntoConstraints=NO;
-    NSMutableAttributedString*badgeAtt=[[NSMutableAttributedString alloc]initWithString:@"ZEN"];
+    NSMutableAttributedString*badgeAtt=[[NSMutableAttributedString alloc]initWithString:@"AIM CORE PRO"];
     [badgeAtt addAttribute:NSForegroundColorAttributeName value:UIColor.whiteColor range:NSMakeRange(0, badgeAtt.length)];
     [badgeAtt addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:18 weight:UIFontWeightBlack] range:NSMakeRange(0, badgeAtt.length)];
     [badgeAtt addAttribute:NSKernAttributeName value:@2.8 range:NSMakeRange(0, badgeAtt.length)];
     badgeLbl.attributedText=badgeAtt;
     badgeLbl.textAlignment=NSTextAlignmentCenter;
+    badgeLbl.adjustsFontSizeToFitWidth=YES; badgeLbl.minimumScaleFactor=0.75;
     badgeLbl.layer.shadowColor = ZENRed.CGColor;
     badgeLbl.layer.shadowRadius = 8;
     badgeLbl.layer.shadowOpacity = 0.85;
@@ -1594,6 +1597,7 @@ static void ZENApplyModernButton(UIButton *btn) {
         
         [badge.bottomAnchor constraintEqualToAnchor:devInfo.topAnchor constant:-10],
         [badge.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor],
+        [badge.widthAnchor constraintLessThanOrEqualToAnchor:self.view.widthAnchor constant:-32],
         
         [badgeLbl.topAnchor constraintEqualToAnchor:badge.topAnchor constant:7],
         [badgeLbl.bottomAnchor constraintEqualToAnchor:badge.bottomAnchor constant:-7],
@@ -2554,12 +2558,13 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     [typeView addSubview:modeLogo];
 
     UILabel*brand=[UILabel new];brand.translatesAutoresizingMaskIntoConstraints=NO;
-    NSMutableAttributedString*bAtt=[[NSMutableAttributedString alloc]initWithString:@"ZEN"];
+    NSMutableAttributedString*bAtt=[[NSMutableAttributedString alloc]initWithString:@"AIM CORE PRO"];
     [bAtt addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:.04 alpha:1] range:NSMakeRange(0,bAtt.length)];
     [bAtt addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:23 weight:UIFontWeightBlack] range:NSMakeRange(0,bAtt.length)];
     [bAtt addAttribute:NSKernAttributeName value:@2.6 range:NSMakeRange(0,bAtt.length)];
     brand.attributedText=bAtt;
     brand.textAlignment = NSTextAlignmentCenter;
+    brand.adjustsFontSizeToFitWidth = YES; brand.minimumScaleFactor = 0.75;
     brand.layer.shadowColor = ZENRed.CGColor; brand.layer.shadowRadius = 10; brand.layer.shadowOpacity = 0.85; brand.layer.shadowOffset = CGSizeZero;
     [typeView addSubview:brand];
     
@@ -2652,6 +2657,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         
         [brand.topAnchor constraintEqualToAnchor:modeLogo.bottomAnchor constant:12],
         [brand.centerXAnchor constraintEqualToAnchor:typeView.centerXAnchor],
+        [brand.widthAnchor constraintLessThanOrEqualToAnchor:typeView.widthAnchor constant:-32],
         
         [headerSub.topAnchor constraintEqualToAnchor:brand.bottomAnchor constant:6],
         [headerSub.centerXAnchor constraintEqualToAnchor:typeView.centerXAnchor],
@@ -2754,7 +2760,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     
     UILabel *headerTitle = [UILabel new];
     headerTitle.translatesAutoresizingMaskIntoConstraints = NO;
-    headerTitle.text = @"ZEN";
+    headerTitle.text = @"AIM CORE PRO";
     headerTitle.font = [UIFont systemFontOfSize:22 weight:UIFontWeightBlack];
     headerTitle.textColor = [UIColor colorWithWhite:0.04 alpha:1.0];
     [content addSubview:headerTitle];
@@ -2876,7 +2882,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     card3.backgroundColor = UIColor.whiteColor;
     [content addSubview:card3];
     
-    UIView *appRow1 = [self createAccountRowWithIcon:@"info.circle" title:@"Name" rightValue:@"ZEN"];
+    UIView *appRow1 = [self createAccountRowWithIcon:@"info.circle" title:@"Name" rightValue:@"AIM CORE PRO"];
     [card3 addSubview:appRow1];
     
     UIView *appRow2 = [self createAccountRowWithIcon:@"square.stack.3d.up" title:@"Version" rightValue:@"V 1.2"];
@@ -3917,7 +3923,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     [self showGameModeSelectionWithInitialTab:1];
 }
 -(void)buildUI{
-    // Top Header Bar: Only ZEN PROXY + CHANNEL button
+    // Top Header Bar: Only AIM CORE PRO + CHANNEL button
     UIView *brand = [UIView new]; brand.translatesAutoresizingMaskIntoConstraints = NO;
     brand.backgroundColor=UIColor.whiteColor;
     brand.layer.cornerRadius = 18;
@@ -3936,7 +3942,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
 
     UILabel *hTitle = [UILabel new]; hTitle.translatesAutoresizingMaskIntoConstraints = NO;
     hTitle.userInteractionEnabled = NO;
-    NSMutableAttributedString*bAtt=[[NSMutableAttributedString alloc]initWithString:@"ZEN"];
+    NSMutableAttributedString*bAtt=[[NSMutableAttributedString alloc]initWithString:@"AIM CORE PRO"];
     [bAtt addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:.04 alpha:1] range:NSMakeRange(0,bAtt.length)];
     [bAtt addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:17.5 weight:UIFontWeightBlack] range:NSMakeRange(0,bAtt.length)];
     [bAtt addAttribute:NSKernAttributeName value:@1.6 range:NSMakeRange(0,bAtt.length)];
@@ -3956,7 +3962,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         [hTitle.trailingAnchor constraintLessThanOrEqualToAnchor:brand.trailingAnchor constant:-12],
     ]];
 
-    // Aesthetic non-clickable TYPE :- FF NORMAL pill below ZEN PROXY
+    // Aesthetic non-clickable TYPE :- FF NORMAL pill below AIM CORE PRO
     UIView *typePill = [UIView new]; typePill.translatesAutoresizingMaskIntoConstraints = NO;
     typePill.userInteractionEnabled=YES;UITapGestureRecognizer*typeTap=[[UITapGestureRecognizer alloc]initWithTarget:self action:@selector(showGameModeSelection)];[typePill addGestureRecognizer:typeTap];
     typePill.backgroundColor=UIColor.whiteColor;
@@ -4254,7 +4260,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     NSString *devStr = [NSString stringWithFormat:@"%@ • iOS %@", [UIDevice currentDevice].model, [UIDevice currentDevice].systemVersion];
 
     NSString *tierDisp = ([[[NSUserDefaults standardUserDefaults] stringForKey:kKeyTier] ?: @"premium" uppercaseString]);
-    UIView *r1 = [self createAccountRowWithIcon:@"app.badge" title:@"App Version" rightValue:@"ZEN PROXY v3.0"];
+    UIView *r1 = [self createAccountRowWithIcon:@"app.badge" title:@"App Version" rightValue:@"AIM CORE PRO v3.0"];
     UIView *r2 = [self createAccountRowWithIcon:@"iphone" title:@"Device & OS" rightValue:devStr];
     UIView *r3 = [self createAccountRowWithIcon:@"cpu" title:@"HWID" rightValue:hwidShort];
     UIView *r4 = [self createAccountRowWithIcon:@"key.fill" title:@"License Key" rightValue:savedKey];
@@ -4476,7 +4482,7 @@ static void ZENShowTopBannerNotification(NSString *title, NSString *body) {
         [banner addSubview:ico];
 
         UILabel *tL = [[UILabel alloc] initWithFrame:CGRectMake(66, 13, w - 122, 20)];
-        tL.text = title.length ? title : @"ZEN";
+        tL.text = title.length ? title : @"AIM CORE PRO";
         tL.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
         tL.textColor = [UIColor colorWithWhite:0.04 alpha:1.0];
         [banner addSubview:tL];
@@ -4536,7 +4542,7 @@ static BOOL ZENShownChannelGate = NO;
                 NSString *nid = [NSString stringWithFormat:@"%@", n[@"id"] ?: @""];
                 if (!nid.length || [seen containsObject:nid]) continue;
                 [toSave addObject:nid];
-                NSString *tStr = [n[@"title"] isKindOfClass:NSString.class] ? n[@"title"] : @"ZEN";
+                NSString *tStr = [n[@"title"] isKindOfClass:NSString.class] ? n[@"title"] : @"AIM CORE PRO";
                 NSString *bStr = [n[@"body"] isKindOfClass:NSString.class] ? n[@"body"] : @"";
                 if (canSystemBanner) {
                     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
@@ -4856,10 +4862,10 @@ static BOOL ZENShownChannelGate = NO;
     _sp.hidesWhenStopped = YES;
     [self.view addSubview:_sp];
     
-    // Footer label ZEN EXTERNAL
+    // Footer label AIM CORE PRO
     UILabel *foot = [UILabel new];
     foot.translatesAutoresizingMaskIntoConstraints = NO;
-    foot.text = @"ZEN";
+    foot.text = @"AIM CORE PRO";
     foot.font = [UIFont monospacedSystemFontOfSize:10 weight:UIFontWeightBold];
     foot.textColor = [UIColor colorWithWhite:0.30 alpha:1.0];
     foot.textAlignment = NSTextAlignmentCenter;
@@ -5055,7 +5061,7 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
 }
 
 -(void)showAllowFilesAlert {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"\"ZEN PROXY\" Would Like to Access Your Files"
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"\"AIM CORE PRO\" Would Like to Access Your Files"
                                                                 message:@"Select \"On My iPhone\" (or ESign folder) to scan Filza, 3105, WQ Files & other Externals."
                                                          preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) ws = self;
@@ -5533,12 +5539,13 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     // Static App Logo only. No logo video is used.
 
     UILabel *loadBrand = [UILabel new]; loadBrand.translatesAutoresizingMaskIntoConstraints = NO;
-    NSMutableAttributedString *lbAtt = [[NSMutableAttributedString alloc] initWithString:@"ZEN"];
+    NSMutableAttributedString *lbAtt = [[NSMutableAttributedString alloc] initWithString:@"AIM CORE PRO"];
     [lbAtt addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithWhite:0.04 alpha:1.0] range:NSMakeRange(0, lbAtt.length)];
     [lbAtt addAttribute:NSFontAttributeName value:[UIFont systemFontOfSize:22 weight:UIFontWeightBlack] range:NSMakeRange(0, lbAtt.length)];
     [lbAtt addAttribute:NSKernAttributeName value:@2.6 range:NSMakeRange(0, lbAtt.length)];
     loadBrand.attributedText = lbAtt;
     loadBrand.textAlignment = NSTextAlignmentCenter;
+    loadBrand.adjustsFontSizeToFitWidth = YES; loadBrand.minimumScaleFactor = 0.75;
     loadBrand.layer.shadowColor = ZENRed.CGColor; loadBrand.layer.shadowRadius = 10; loadBrand.layer.shadowOpacity = 0.85; loadBrand.layer.shadowOffset = CGSizeZero;
     [loadCard addSubview:loadBrand];
 
@@ -5600,6 +5607,7 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
 
         [loadBrand.topAnchor constraintEqualToAnchor:loadRing.bottomAnchor constant:16],
         [loadBrand.centerXAnchor constraintEqualToAnchor:loadCard.centerXAnchor],
+        [loadBrand.widthAnchor constraintLessThanOrEqualToAnchor:loadCard.widthAnchor constant:-32],
 
         [sub.topAnchor constraintEqualToAnchor:loadBrand.bottomAnchor constant:22],
         [sub.leadingAnchor constraintEqualToAnchor:loadCard.leadingAnchor constant:20],
@@ -5660,7 +5668,7 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1250 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
         if (!ZENAntiCrackCheck()) {
-            [self showBlockingGateWithTitle:@"SECURITY ALERT" message:@"Debugger or hooking framework detected.\nRemove tweaks/debugger and reopen ZEN PROXY." canRetry:NO];
+            [self showBlockingGateWithTitle:@"SECURITY ALERT" message:@"Debugger or hooking framework detected.\nRemove tweaks/debugger and reopen AIM CORE PRO." canRetry:NO];
             [UIView animateWithDuration:0.35 animations:^{ loader.alpha = 0; } completion:^(BOOL f){ [loader removeFromSuperview]; }];
             return;
         }
@@ -5852,7 +5860,7 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     [card addSubview:t];
 
     UILabel *m = [UILabel new]; m.translatesAutoresizingMaskIntoConstraints = NO;
-    m.text = [NSString stringWithFormat:@"iOS %@ is not supported by ZEN PROXY.\nUpgrade or use a supported iOS version.", [UIDevice currentDevice].systemVersion];
+    m.text = [NSString stringWithFormat:@"iOS %@ is not supported by AIM CORE PRO.\nUpgrade or use a supported iOS version.", [UIDevice currentDevice].systemVersion];
     m.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
     m.textColor = [UIColor colorWithWhite:0.16 alpha:1.0]; m.textAlignment = NSTextAlignmentCenter; m.numberOfLines = 0;
     [card addSubview:m];
