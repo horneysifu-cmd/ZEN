@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonHMAC.h>
 #import <CommonCrypto/CommonDigest.h>
+#import "AIMDashboardIdentity.h"
 
 #define YOUR_SERVER_URL @"https://aimcore.160-236-59-174.sslip.io"
 
@@ -19,9 +20,15 @@ static NSString *const ZENSessionKeyDefaults = @"zen_session_key_v2";
 static NSString *const ZENSessionTokenDefaults = @"zen_session_token_v2";
 static NSString *const ZENSessionEncKeyDefaults = @"zen_session_enc_key_v2";
 
+static inline BOOL ZENIsDashboardSession(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:@"aim_dashboard_session_v1"];
+}
+static inline void ZENSetDashboardSession(BOOL value) {
+    [[NSUserDefaults standardUserDefaults] setBool:value forKey:@"aim_dashboard_session_v1"];
+}
 static inline void ZENSetSessionCreds(NSString *key, NSString *tok, NSString *encKey) {
     NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
-    [ud setObject:(key ?: @"") forKey:ZENSessionKeyDefaults];
+    [ud setObject:((key ?: @"").uppercaseString) forKey:ZENSessionKeyDefaults];
     [ud setObject:(tok ?: @"") forKey:ZENSessionTokenDefaults];
     [ud setObject:(encKey ?: @"") forKey:ZENSessionEncKeyDefaults];
     [ud synchronize];
@@ -73,6 +80,7 @@ static inline void ZENSignRequest(NSMutableURLRequest *req, NSString *hwid) {
     [req setValue:tok forHTTPHeaderField:@"X-Session-Token"];
     [req setValue:ts forHTTPHeaderField:@"X-TS"];
     [req setValue:sig forHTTPHeaderField:@"X-Sig"];
+    if (ZENIsDashboardSession()) AIMDashboardAddLeaseProof(req);
 }
 
 static inline NSData *ZENDecryptPayload(NSData *data, NSHTTPURLResponse *resp) {
