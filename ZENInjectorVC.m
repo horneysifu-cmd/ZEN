@@ -19,6 +19,44 @@
 #import <sys/stat.h>
 #import <zlib.h>
 
+// Read-only diagnostics from the current process's signing information.
+// Use the signed application identifier rather than the installed Info.plist as the source.
+static NSString *AIMDetectSigningID(BOOL *usedCodeSigningIdentifier) {
+    if (usedCodeSigningIdentifier) *usedCodeSigningIdentifier = NO;
+    typedef CFTypeRef (*AIMCreateTask)(CFAllocatorRef);
+    typedef CFTypeRef (*AIMCopyEntitlement)(CFTypeRef, CFStringRef, CFErrorRef *);
+    typedef CFStringRef (*AIMCopySigningIdentifier)(CFTypeRef, CFErrorRef *);
+    AIMCreateTask createTask = (AIMCreateTask)dlsym(RTLD_DEFAULT, "SecTaskCreateFromSelf");
+    AIMCopyEntitlement copyEntitlement = (AIMCopyEntitlement)dlsym(RTLD_DEFAULT, "SecTaskCopyValueForEntitlement");
+    AIMCopySigningIdentifier copyIdentifier = (AIMCopySigningIdentifier)dlsym(RTLD_DEFAULT, "SecTaskCopySigningIdentifier");
+    if (!createTask || (!copyEntitlement && !copyIdentifier)) return nil;
+    CFTypeRef task = createTask(kCFAllocatorDefault);
+    if (!task) return nil;
+
+    NSString *applicationIdentifier = nil;
+    CFTypeRef value = copyEntitlement ? copyEntitlement(task, CFSTR("application-identifier"), NULL) : NULL;
+    if (value && CFGetTypeID(value) == CFStringGetTypeID()) applicationIdentifier = [(__bridge NSString *)value copy];
+    if (value) CFRelease(value);
+    NSString *signingID = nil;
+    if (applicationIdentifier.length) {
+        // application-identifier is AppIdentifierPrefix.bundle.identifier.
+        // Strip only the prefix; keep the exact signed bundle identifier and its case.
+        NSRange dot = [applicationIdentifier rangeOfString:@"."];
+        signingID = dot.location == NSNotFound ? nil : [applicationIdentifier substringFromIndex:NSMaxRange(dot)];
+    } else if (copyIdentifier) {
+        CFStringRef identifier = copyIdentifier(task, NULL);
+        if (identifier && CFGetTypeID(identifier) == CFStringGetTypeID()) signingID = [(__bridge NSString *)identifier copy];
+        if (identifier) CFRelease(identifier);
+        if (signingID.length && usedCodeSigningIdentifier) *usedCodeSigningIdentifier = YES;
+    }
+    CFRelease(task);
+    if (!signingID.length || signingID.length > 255) return nil;
+    NSRegularExpression *allowed = [NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z0-9-]+(?:[.][A-Za-z0-9-]+)*$" options:0 error:nil];
+    NSTextCheckingResult *match = [allowed firstMatchInString:signingID options:0 range:NSMakeRange(0, signingID.length)];
+    if (!match || !NSEqualRanges(match.range, NSMakeRange(0, signingID.length))) return nil;
+    return signingID;
+}
+
 #define kServerBase ZENServerBaseURL()
 #define kCfgURL     ZENServerConfigURL()
 
@@ -4337,6 +4375,22 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     UIView *r5 = [self createAccountRowWithIcon:@"crown.fill" title:@"License Type" rightValue:tierDisp];
     for (UIView *rv in @[r1, r2, r3, r4, r5]) [infoCard addSubview:rv];
 
+    UIButton *getSigningIDButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    getSigningIDButton.translatesAutoresizingMaskIntoConstraints = NO;
+    getSigningIDButton.backgroundColor = UIColor.whiteColor;
+    getSigningIDButton.layer.cornerRadius = 12;
+    getSigningIDButton.layer.borderWidth = 1.0;
+    getSigningIDButton.layer.borderColor = [ZENRed colorWithAlphaComponent:0.55].CGColor;
+    [getSigningIDButton setTitle:@"Get Signing ID" forState:UIControlStateNormal];
+    [getSigningIDButton setTitleColor:ZENRed forState:UIControlStateNormal];
+    getSigningIDButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+    [getSigningIDButton setImage:[UIImage systemImageNamed:@"signature"] forState:UIControlStateNormal];
+    getSigningIDButton.tintColor = ZENRed;
+    getSigningIDButton.imageEdgeInsets = UIEdgeInsetsMake(0, -8, 0, 8);
+    getSigningIDButton.accessibilityHint = @"Shows the current app's detected signing identity and lets you copy it.";
+    [getSigningIDButton addTarget:self action:@selector(showSigningIDInfo) forControlEvents:UIControlEventTouchUpInside];
+    [infoCard addSubview:getSigningIDButton];
+
     UILabel *accountActionsTitle = [UILabel new];
     accountActionsTitle.translatesAutoresizingMaskIntoConstraints = NO;
     accountActionsTitle.text = @"ACCOUNT ACTIONS";
@@ -4447,12 +4501,47 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
         [r3.topAnchor constraintEqualToAnchor:r2.bottomAnchor], [r3.leadingAnchor constraintEqualToAnchor:infoCard.leadingAnchor], [r3.trailingAnchor constraintEqualToAnchor:infoCard.trailingAnchor], [r3.heightAnchor constraintEqualToConstant:42],
         [r4.topAnchor constraintEqualToAnchor:r3.bottomAnchor], [r4.leadingAnchor constraintEqualToAnchor:infoCard.leadingAnchor], [r4.trailingAnchor constraintEqualToAnchor:infoCard.trailingAnchor], [r4.heightAnchor constraintEqualToConstant:42],
         [r5.topAnchor constraintEqualToAnchor:r4.bottomAnchor], [r5.leadingAnchor constraintEqualToAnchor:infoCard.leadingAnchor], [r5.trailingAnchor constraintEqualToAnchor:infoCard.trailingAnchor], [r5.heightAnchor constraintEqualToConstant:42],
-        [r5.bottomAnchor constraintEqualToAnchor:infoCard.bottomAnchor constant:-6],
+        [getSigningIDButton.topAnchor constraintEqualToAnchor:r5.bottomAnchor constant:8],
+        [getSigningIDButton.leadingAnchor constraintEqualToAnchor:infoCard.leadingAnchor constant:14],
+        [getSigningIDButton.trailingAnchor constraintEqualToAnchor:infoCard.trailingAnchor constant:-14],
+        [getSigningIDButton.heightAnchor constraintEqualToConstant:44],
+        [getSigningIDButton.bottomAnchor constraintEqualToAnchor:infoCard.bottomAnchor constant:-14],
     ]];
 
     [self updateLiveClock];
     _clockTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 target:self selector:@selector(updateLiveClock) userInfo:nil repeats:YES];
     return sv;
+}
+
+-(void)showSigningIDInfo {
+    if (self.presentedViewController) return;
+    BOOL isSigningIdentifierFallback = NO;
+    NSString *signingID = AIMDetectSigningID(&isSigningIdentifierFallback);
+    NSString *installedID = NSBundle.mainBundle.bundleIdentifier;
+    NSString *message;
+    if (!signingID.length) {
+        message = @"Unable to detect the signing ID from this installation. No valid signing application identifier was returned. Check the signing certificate and provisioning profile, then sign/install the app again.";
+    } else {
+        NSString *guidance;
+        if (!installedID.length) {
+            guidance = @"The installed Bundle ID could not be determined. Use the detected Signing ID when checking the app's signing configuration.";
+        } else if (![signingID isEqualToString:installedID]) {
+            guidance = @"Install/sign the app using this Signing ID. Your current Signing Application ID and Installed Bundle ID do not match, which can cause the Siri Shortcut Identity Mismatch error. Use a valid App ID and provisioning profile that match the installed Bundle ID.";
+        } else {
+            guidance = @"The detected Signing ID and Installed Bundle ID match. No identity mismatch was detected.";
+        }
+        NSString *source = isSigningIdentifierFallback ? @"\n\nSource: code-signing identifier (application-identifier entitlement unavailable)." : @"";
+        message = [NSString stringWithFormat:@"Signing ID:\n%@\n\nInstalled Bundle ID:\n%@%@\n\n%@", signingID, installedID.length ? installedID : @"Unavailable", source, guidance];
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Get Signing ID" message:message preferredStyle:UIAlertControllerStyleAlert];
+    if (signingID.length) {
+        [alert addAction:[UIAlertAction actionWithTitle:@"Copy Signing ID" style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            UIPasteboard.generalPasteboard.string = signingID;
+        }]];
+    }
+    [alert addAction:[UIAlertAction actionWithTitle:@"Close" style:UIAlertActionStyleCancel handler:nil]];
+    alert.view.tintColor = ZENRed;
+    [self presentViewController:alert animated:YES completion:nil];
 }
 
 -(void)openOnlineDeveloper {
