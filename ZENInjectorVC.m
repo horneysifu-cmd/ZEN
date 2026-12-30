@@ -1287,12 +1287,12 @@ static UIImage *ZENLoadAnimatedGIF(NSString *name) {
     return anim;
 }
 
-// ── Code-rendered animated AIM CORE PRO background ───────────────────────────
+// ── Bundled silent looping background ──────────────────────────────────────
 @interface ZENAnimatedBackgroundView : UIView
-@property(nonatomic,strong) CADisplayLink *displayLink;
-@property(nonatomic,strong) NSDate *startDate;
-@property(nonatomic,assign) CGFloat logoY;
-@property(nonatomic,assign) BOOL repeats;
+@property(nonatomic,strong) AVQueuePlayer *backgroundPlayer;
+@property(nonatomic,strong) AVPlayerLooper *backgroundLooper;
+@property(nonatomic,strong) AVPlayerLayer *backgroundVideoLayer;
+@property(nonatomic,strong) CALayer *readabilityLayer;
 @end
 
 @implementation ZENAnimatedBackgroundView
@@ -1300,41 +1300,62 @@ static UIImage *ZENLoadAnimatedGIF(NSString *name) {
     self = [super initWithFrame:frame];
     if (self) {
         self.backgroundColor = UIColor.whiteColor;
-        self.opaque = YES;
-        self.logoY = 0.5;
-        self.repeats = YES;
-        self.startDate = [NSDate date];
-        self.contentMode=UIViewContentModeRedraw;
+        self.userInteractionEnabled = NO;
+        self.clipsToBounds = YES;
+        self.accessibilityElementsHidden = YES;
+        NSURL *url = [[NSBundle mainBundle] URLForResource:@"AIM_CORE_BACKGROUND_SILENT" withExtension:@"mp4"];
+        if (url) {
+            AVPlayerItem *item = [AVPlayerItem playerItemWithURL:url];
+            self.backgroundPlayer = [[AVQueuePlayer alloc] init];
+            self.backgroundPlayer.muted = YES;
+            self.backgroundPlayer.volume = 0.0f;
+            self.backgroundLooper = [AVPlayerLooper playerLooperWithPlayer:self.backgroundPlayer templateItem:item];
+            self.backgroundVideoLayer = [AVPlayerLayer playerLayerWithPlayer:self.backgroundPlayer];
+            self.backgroundVideoLayer.videoGravity = AVLayerVideoGravityResizeAspectFill;
+            self.backgroundVideoLayer.frame = self.bounds;
+            [self.layer addSublayer:self.backgroundVideoLayer];
+            // Preserve contrast for the existing dark text and red controls.
+            self.readabilityLayer = [CALayer layer];
+            self.readabilityLayer.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.50].CGColor;
+            self.readabilityLayer.frame = self.bounds;
+            [self.layer addSublayer:self.readabilityLayer];
+            NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+            [nc addObserver:self selector:@selector(zenBackgroundPause:) name:UIApplicationWillResignActiveNotification object:nil];
+            [nc addObserver:self selector:@selector(zenBackgroundResume:) name:UIApplicationDidBecomeActiveNotification object:nil];
+        }
     }
     return self;
 }
-- (void)dealloc { [self.displayLink invalidate]; }
-- (void)zenTick:(CADisplayLink *)link { (void)link; [self setNeedsDisplay]; }
-static CGFloat zenEase(CGFloat a, CGFloat b, CGFloat t) {
-    CGFloat d=b-a; if(d<=0.0) return t>=b?1.0:0.0;
-    CGFloat u=MIN(1.0,MAX(0.0,(t-a)/d)); return u*u*(3.0-2.0*u);
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.backgroundVideoLayer.frame = self.bounds;
+    self.readabilityLayer.frame = self.bounds;
+    [CATransaction commit];
 }
-static void zenCircle(CGContextRef c,CGFloat x,CGFloat y,CGFloat r){CGContextFillEllipseInRect(c,CGRectMake(x-r,y-r,r*2,r*2));}
-static void zenStrokeCircle(CGContextRef c,CGFloat x,CGFloat y,CGFloat r,CGFloat w){CGContextSetLineWidth(c,w);CGContextStrokeEllipseInRect(c,CGRectMake(x-r,y-r,r*2,r*2));}
-static void zenHalfOval(CGContextRef c,CGFloat cx,CGFloat cy,CGFloat rx,CGFloat ry){
-    CGContextMoveToPoint(c,cx-rx,cy);
-    CGContextAddArc(c,cx,cy,rx,(CGFloat)M_PI,0.0,false);
-    CGContextClosePath(c);
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (self.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        [self.backgroundPlayer play];
+    } else {
+        [self.backgroundPlayer pause];
+    }
 }
-- (void)drawRect:(CGRect)rect {
-    CGContextRef cg=UIGraphicsGetCurrentContext(); if(!cg)return;
-    CGRect b=self.bounds;
-    CGContextSetFillColorWithColor(cg,[UIColor colorWithRed:1 green:.993 blue:.995 alpha:1].CGColor);
-    CGContextFillRect(cg,b);
-    CGColorSpaceRef cs=CGColorSpaceCreateDeviceRGB();
-    NSArray *colors=@[(__bridge id)[UIColor colorWithRed:.87 green:.0 blue:.10 alpha:.80].CGColor,(__bridge id)[UIColor colorWithRed:1 green:.65 blue:.71 alpha:.22].CGColor,(__bridge id)[UIColor colorWithRed:1 green:.91 blue:.93 alpha:0].CGColor];
-    CGFloat loc[]={0,.48,1}; CGGradientRef g=CGGradientCreateWithColors(cs,(__bridge CFArrayRef)colors,loc);
-    CGFloat w=b.size.width, h=b.size.height;
-    CGContextDrawRadialGradient(cg,g,CGPointMake(-w*.04,-h*.015),0,CGPointMake(-w*.04,-h*.015),w*.56,0);
-    CGContextDrawRadialGradient(cg,g,CGPointMake(w*1.05,h*1.025),0,CGPointMake(w*1.05,h*1.025),w*.62,0);
-    CGGradientRelease(g); CGColorSpaceRelease(cs);
+- (void)zenBackgroundPause:(NSNotification *)notification {
+    (void)notification;
+    [self.backgroundPlayer pause];
 }
-
+- (void)zenBackgroundResume:(NSNotification *)notification {
+    (void)notification;
+    if (self.window) [self.backgroundPlayer play];
+}
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+    [self.backgroundPlayer pause];
+    [self.backgroundLooper disableLooping];
+    self.backgroundVideoLayer.player = nil;
+}
 @end
 
 static UIImage *ZENLogoImage(void) {
@@ -1346,14 +1367,14 @@ static UIImage *ZENLogoImage(void) {
     return cached;
 }
 static void ZENAddModernBackground(UIView *view) {
-    if(!view)return; view.backgroundColor=UIColor.whiteColor;
-    NSArray*sizes=@[@280,@220,@170,@130]; NSArray*ly=@[@-50,@210,@500,@720]; NSArray*ry=@[@80,@350,@610,@820];
-    for(NSInteger i=0;i<sizes.count;i++){
-        CGFloat sz=[sizes[i]doubleValue];
-        UIView*l=[UIView new];l.translatesAutoresizingMaskIntoConstraints=NO;l.backgroundColor=UIColor.clearColor;l.layer.cornerRadius=sz/2;l.layer.borderWidth=1.2;l.layer.borderColor=[ZENRed colorWithAlphaComponent:(.055+.018*i)].CGColor;[view insertSubview:l atIndex:0];
-        UIView*r=[UIView new];r.translatesAutoresizingMaskIntoConstraints=NO;r.backgroundColor=UIColor.clearColor;r.layer.cornerRadius=sz/2;r.layer.borderWidth=1.2;r.layer.borderColor=[ZENRed colorWithAlphaComponent:(.055+.018*i)].CGColor;[view insertSubview:r atIndex:0];
-        [NSLayoutConstraint activateConstraints:@[[l.widthAnchor constraintEqualToConstant:sz],[l.heightAnchor constraintEqualToConstant:sz],[l.leadingAnchor constraintEqualToAnchor:view.leadingAnchor constant:-sz*.68],[l.topAnchor constraintEqualToAnchor:view.topAnchor constant:[ly[i]doubleValue]],[r.widthAnchor constraintEqualToConstant:sz],[r.heightAnchor constraintEqualToConstant:sz],[r.trailingAnchor constraintEqualToAnchor:view.trailingAnchor constant:sz*.68],[r.topAnchor constraintEqualToAnchor:view.topAnchor constant:[ry[i]doubleValue]]]];
+    if (!view) return;
+    view.backgroundColor = UIColor.whiteColor;
+    for (UIView *child in view.subviews) {
+        if ([child isKindOfClass:ZENAnimatedBackgroundView.class]) return;
     }
+    ZENAnimatedBackgroundView *bg = [[ZENAnimatedBackgroundView alloc] initWithFrame:view.bounds];
+    bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [view insertSubview:bg atIndex:0];
 }
 
 // ── Falling Particle Effect (CAEmitterLayer) ───────────────────────
@@ -3229,11 +3250,7 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     }
 }
 -(void)buildBackground{
-    ZENAnimatedBackgroundView *bg=[[ZENAnimatedBackgroundView alloc] initWithFrame:self.view.bounds];
-    bg.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    bg.logoY=0.5;
-    bg.repeats=YES;
-    [self.view insertSubview:bg atIndex:0];
+    ZENAddModernBackground(self.view);
 }
 -(void)showOnlineNotices:(ZENConfig *)cfg {
     if (cfg.deviceBanned || cfg.maintenance || !self.view.window || self.presentedViewController ||
