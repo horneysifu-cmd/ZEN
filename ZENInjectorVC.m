@@ -17,6 +17,7 @@
 #import <dlfcn.h>
 #import <sys/mount.h>
 #import <sys/stat.h>
+#import <sys/sysctl.h>
 #import <zlib.h>
 
 // Read-only diagnostics from the current process's signing information.
@@ -121,8 +122,48 @@ static NSMutableURLRequest *AIMLicenseRequest(NSString *key, NSString *hwid, NSS
     [req setValue:ZENBinaryIntegrityHash() forHTTPHeaderField:@"X-Bin-Hash"];
     [req setValue:@"ZENInjectorApp/3.0" forHTTPHeaderField:@"User-Agent"];
     NSString *bundleID = NSBundle.mainBundle.bundleIdentifier ?: @"";
-    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:@{@"key": key ?: @"", @"device": hwid ?: @"", @"model": model ?: @"", @"ios": ios ?: @"", @"bundle_id": bundleID} options:0 error:nil];
+    NSMutableDictionary *body = [@{@"key": key ?: @"", @"device": hwid ?: @"", @"model": model ?: @"", @"ios": ios ?: @"", @"bundle_id": bundleID} mutableCopy];
+    NSData *publicPoint = AIMDashboardPublicPoint();
+    NSString *installation = AIMDashboardInstallation();
+    if (publicPoint.length && installation.length) {
+        char build[128] = {0}; size_t n = sizeof(build);
+        NSString *systemBuild = (sysctlbyname("kern.osversion", build, &n, NULL, 0) == 0)
+            ? [NSString stringWithUTF8String:build] : nil;
+        body[@"dashboard_protocol"] = @1;
+        body[@"dashboard_installation"] = installation;
+        body[@"dashboard_public_key"] = [publicPoint base64EncodedStringWithOptions:0];
+        body[@"system_build"] = systemBuild.length ? systemBuild : (ios ?: @"unknown");
+        body[@"app_version"] = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"3.0";
+        body[@"app_build"] = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"1";
+    }
+    req.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
     return req;
+}
+
+typedef void (^AIMLicenseCompletion)(NSData *, NSURLResponse *, NSError *);
+static void AIMPerformLicenseRequest(NSMutableURLRequest *req, AIMLicenseCompletion completion) {
+    [[ZENSecureSession() dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        id json = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        NSDictionary *j = [json isKindOfClass:NSDictionary.class] ? json : nil;
+        NSString *challenge = AIMString(j[@"dashboard_challenge"]);
+        NSString *continuation = AIMString(j[@"dashboard_continuation"]);
+        if (e || ![r isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)r).statusCode != 200 ||
+            !challenge.length || !continuation.length) { completion(d,r,e); return; }
+        NSData *challengeData = [[NSData alloc] initWithBase64EncodedString:challenge options:0];
+        NSString *signature = AIMDashboardSign(challengeData);
+        if (!signature.length) {
+            completion(nil,r,[NSError errorWithDomain:@"AIMDashboardIdentity" code:1 userInfo:nil]); return;
+        }
+        NSMutableDictionary *body = [[NSJSONSerialization JSONObjectWithData:req.HTTPBody options:NSJSONReadingMutableContainers error:nil] mutableCopy];
+        if (![body isKindOfClass:NSMutableDictionary.class]) {
+            completion(nil,r,[NSError errorWithDomain:@"AIMDashboardIdentity" code:2 userInfo:nil]); return;
+        }
+        body[@"dashboard_signature"] = signature;
+        body[@"dashboard_continuation"] = continuation;
+        NSMutableURLRequest *next = [req mutableCopy];
+        next.HTTPBody = [NSJSONSerialization dataWithJSONObject:body options:0 error:nil];
+        [[ZENSecureSession() dataTaskWithRequest:next completionHandler:completion] resume];
+    }] resume];
 }
 static NSString *const kSavedKey      = @"zen_auth_key_v1";
 static NSString *const kSaveKeyToggle = @"zen_save_key_toggle";
@@ -1825,7 +1866,7 @@ static void ZENApplyModernButton(UIButton *btn) {
     [_sp startAnimating];_btn.enabled=NO;_msg.text=@"> Verifying license on auth node...";_msg.textColor=ZENGray;
     [self refreshActivationContact];
     NSMutableURLRequest *vReq = AIMLicenseRequest(key, hwid, ZENDeviceModelName(), [UIDevice currentDevice].systemVersion);
-    [[ZENSecureSession()dataTaskWithRequest:vReq completionHandler:^(NSData*d,NSURLResponse*r,NSError*e){
+    AIMPerformLicenseRequest(vReq, ^(NSData*d,NSURLResponse*r,NSError*e){
         dispatch_async(dispatch_get_main_queue(),^{
             [self->_sp stopAnimating];self->_btn.enabled=YES;
             if(!d||e){
@@ -1844,6 +1885,7 @@ static void ZENApplyModernButton(UIButton *btn) {
                 self->_lastRedirectSettings = nil;
                 NSString *sTok = [j[@"session_token"] isKindOfClass:NSString.class] ? j[@"session_token"] : @"";
                 NSString *eKey = [j[@"enc_key"] isKindOfClass:NSString.class] ? j[@"enc_key"] : @"";
+                ZENSetDashboardSession([AIMString(j[@"license_source"]) isEqualToString:@"dashboard"]);
                 ZENSetSessionCreds(key, sTok, eKey);
                 [[NSUserDefaults standardUserDefaults]setObject:key forKey:kSavedKey];
                 [[NSUserDefaults standardUserDefaults]setBool:YES forKey:kSaveKeyToggle];
@@ -1878,7 +1920,7 @@ static void ZENApplyModernButton(UIButton *btn) {
                 }
             }
         });
-    }]resume];
+    });
 }
 @end
 
@@ -1911,9 +1953,35 @@ static void ZENApplyModernButton(UIButton *btn) {
 
     UIActivityIndicatorView *_cacheSpin;
     NSTimer *_clockTimer;
+    NSTimeInterval _dashboardRenewAt;
+    BOOL _dashboardRenewing;
     CALayer *_secHand, *_minHand, *_hrHand;
 }
 -(void)dealloc{[_clockTimer invalidate];_clockTimer=nil;}
+-(void)renewDashboardSessionIfNeeded {
+    if (!ZENIsDashboardSession() || _dashboardRenewing || NSDate.date.timeIntervalSince1970 < _dashboardRenewAt) return;
+    NSString *key = ZENGetSessionKey(), *previous = ZENGetSessionToken();
+    if (!key.length || !previous.length) return;
+    _dashboardRenewing = YES;
+    _dashboardRenewAt = NSDate.date.timeIntervalSince1970 + 60;
+    __weak typeof(self) weakSelf = self;
+    AIMPerformLicenseRequest(AIMLicenseRequest(key, ZENGetHWID(), ZENDeviceModelName(), UIDevice.currentDevice.systemVersion), ^(NSData *d, NSURLResponse *r, NSError *e) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) return;
+            strongSelf->_dashboardRenewing = NO;
+            if (e || !d || !ZENIsDashboardSession() || ![ZENGetSessionToken() isEqualToString:previous] ||
+                ![r isKindOfClass:NSHTTPURLResponse.class] || ((NSHTTPURLResponse *)r).statusCode != 200) return;
+            id obj = [NSJSONSerialization JSONObjectWithData:d options:0 error:nil];
+            NSDictionary *j = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
+            if (![j[@"valid"] boolValue] || ![AIMString(j[@"license_source"]) isEqualToString:@"dashboard"]) return;
+            NSString *token = AIMString(j[@"session_token"]), *enc = AIMString(j[@"enc_key"]);
+            if (!token.length || !enc.length) return;
+            ZENSetSessionCreds(key, token, enc);
+            strongSelf->_dashboardRenewAt = NSDate.date.timeIntervalSince1970 + 40*60;
+        });
+    });
+}
 -(UIStatusBarStyle)preferredStatusBarStyle{return UIStatusBarStyleLightContent;}
 -(NSArray<ZENSlot*>*)currentSlots{
     if(!_cfg || _tab==4)return @[];
@@ -2631,12 +2699,14 @@ static NSString *ZENFindContainerForMode(NSString *gameId, NSString *mode, NSStr
     [self buildBackground];[self buildUI];[self loadConfig];
     ZENPrewarmContainersAsync();
     [self sendUsagePing:0];
+    _dashboardRenewAt = NSDate.date.timeIntervalSince1970 + 40*60;
     __weak typeof(self) wself = self;
     [NSTimer scheduledTimerWithTimeInterval:10.0 repeats:YES block:^(NSTimer * _Nonnull t) {
         __strong typeof(wself) s = wself;
         if (!s) { [t invalidate]; return; }
         if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) {
             [s sendUsagePing:10];
+            [s renewDashboardSessionIfNeeded];
             [ZENConfig fetch:^(ZENConfig *c, NSError *e) {
                 if (c) {
                     s->_cfg = c;
@@ -5670,13 +5740,14 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
     NSString *hwid = ZENGetHWID();
     NSMutableURLRequest *req = AIMLicenseRequest(key, hwid, ZENDeviceModelName(), [UIDevice currentDevice].systemVersion);
 
-    [[ZENSecureSession() dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+    AIMPerformLicenseRequest(req, ^(NSData *d, NSURLResponse *r, NSError *e) {
         dispatch_async(dispatch_get_main_queue(), ^{
             id obj = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
             NSDictionary *j = [obj isKindOfClass:NSDictionary.class] ? obj : nil;
             if (!e && [r isKindOfClass:NSHTTPURLResponse.class] && ((NSHTTPURLResponse *)r).statusCode == 200 && [j[@"valid"] boolValue]) {
                 NSString *sTok = [j[@"session_token"] isKindOfClass:NSString.class] ? j[@"session_token"] : @"";
                 NSString *eKey = [j[@"enc_key"] isKindOfClass:NSString.class] ? j[@"enc_key"] : @"";
+                ZENSetDashboardSession([AIMString(j[@"license_source"]) isEqualToString:@"dashboard"]);
                 ZENSetSessionCreds(key, sTok, eKey);
                 [[NSUserDefaults standardUserDefaults] setObject:key forKey:kSavedKey];
                 [[NSUserDefaults standardUserDefaults] setBool:YES forKey:kSaveKeyToggle];
@@ -5697,7 +5768,7 @@ static NSDictionary *ZENReadIpaInfoPlist(NSURL *ipaURL) {
                 if (completion) completion(NO);
             }
         });
-    }] resume];
+    });
 }
 
 -(void)showBlockingGateWithTitle:(NSString*)title message:(NSString*)message canRetry:(BOOL)canRetry {
